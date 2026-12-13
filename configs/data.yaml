@@ -1,0 +1,21 @@
+# Reproducibility
+seed: 42
+
+# MedQA configuration
+medqa:
+  dataset_id: awinml/medqa
+  config: questions
+  train_samples: 2000
+  validation_samples: 300
+  test_samples: 500
+  stratify_by: answer_idx
+
+# PubMedQA configuration
+pubmedqa:
+  source: official_github
+  source_repo: https://github.com/pubmedqa/pubmedqa
+  official_fold: 0
+  sft_samples: 200
+  dpo_pairs: 250
+  dev_samples: use_all_official_fold_dev
+  test_samples: use_all_official_test
