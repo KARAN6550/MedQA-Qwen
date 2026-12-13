@@ -1,0 +1,25 @@
+# Qwen3.5 model support
+transformers==5.27.1
+huggingface-hub==2.7.0
+
+# GPU training
+accelerate==1.16.0
+bitsandbytes==0.51.0
+peft==0.22.0
+trl==1.20.0
+
+# Dataset management
+datasets==5.2.0
+pandas==3.1.2
+
+# Evaluation
+scikit-learn==1.10.0
+
+# Experiment tracking
+mlflow==3.18.1
+
+# Configuration and validation
+pydantic==2.14.4
+
+# OpenAI baseline
+openai==3.66.0
