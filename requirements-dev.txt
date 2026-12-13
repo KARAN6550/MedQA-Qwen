@@ -1,0 +1,8 @@
+# Testing
+pytest==9.2.0
+
+# Linting and formatting
+ruff==0.17.7
+
+# Jupyter notebook validation
+nbformat==5.11.1
