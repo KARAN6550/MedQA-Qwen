@@ -1,0 +1,28 @@
+# Baseline experiment configuration
+
+run_name: baseline_evaluation
+seed: 42
+
+# Base model
+model_id: Qwen/Qwen3.5-2B
+
+# Generation settings
+generation:
+  do_sample: false
+  max_new_tokens: 64
+
+# Few-shot evaluation
+few_shot:
+  num_examples: 3
+
+# Evaluation datasets
+evaluation:
+  medqa_test_samples: 500
+  pubmedqa_test_samples: 500
+
+# OpenAI external baseline
+openai:
+  enabled: false
+  model_id: gpt-6.3-astra
+  smoke_test_examples: 10
+  max_openai_usd: 5.0
