@@ -9,9 +9,7 @@ from datasets import Dataset
 from transformers import TrainingArguments
 from trl import SFTConfig, SFTTrainer
 
-from medqa_project.model.checkpointing import (
-    save_adapter_checkpoint,
-)
+from medqa_project.training.checkpointing import save_adapter_checkpoint
 
 
 def prepare_sft_dataset(
