@@ -1,0 +1,22 @@
+# SFT-B: LoRA Rank 16
+
+run_name: sft_rank16
+seed: 42
+
+# Training
+num_train_epochs: 1
+learning_rate: 0.0002
+per_device_train_batch_size: 1
+gradient_accumulation_steps: 8
+max_sequence_length: 1024
+
+# LoRA
+lora_r: 16
+lora_alpha: 32
+lora_dropout: 0.05
+
+# Memory optimization
+packing: false
+gradient_checkpointing: true
+fp16: true
+bf16: false
