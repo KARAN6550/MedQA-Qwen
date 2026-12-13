@@ -6,7 +6,6 @@ from typing import Any
 import json
 import torch
 from datasets import Dataset
-from transformers import TrainingArguments
 from trl import SFTConfig, SFTTrainer
 
 from medqa_project.training.checkpointing import save_adapter_checkpoint
@@ -68,9 +67,9 @@ def train_sft(
     eval_dataset = prepare_sft_dataset(eval_records)
 
     verify_assistant_only_mask(
-    processor,
-    train_dataset[0]["messages"],
-)   
+        processor,
+        train_dataset[0]["messages"],
+    ) 
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
 
@@ -157,41 +156,36 @@ def train_sft(
         "checkpoint_path": str(checkpoint_path),
     }
 
+
 def verify_assistant_only_mask(processor, sample_messages):
     """
-    Fail before training if assistant-only loss masking is unavailable
-    or if prompt tokens receive an assistant loss mask.
+    Verify that prompt tokens are excluded and assistant target
+    tokens are included in the loss mask.
     """
-    tokenizer = getattr(processor, "tokenizer", processor)
-
     training_template = get_training_chat_template(
         processing_class=processor
     )
 
     if training_template is not None:
-        tokenizer.chat_template = training_template
-
-        # Keep the processor and its tokenizer on the same template.
-        try:
-            processor.chat_template = training_template
-        except (AttributeError, TypeError):
-            pass
+        processor.chat_template = training_template
 
     def to_list(value):
         if hasattr(value, "tolist"):
             value = value.tolist()
+
         if value and isinstance(value[0], list):
             value = value[0]
+
         return list(value)
 
-    full = tokenizer.apply_chat_template(
+    full = processor.apply_chat_template(
         sample_messages,
         tokenize=True,
         return_dict=True,
         return_assistant_tokens_mask=True,
     )
 
-    prefix = tokenizer.apply_chat_template(
+    prefix = processor.apply_chat_template(
         sample_messages[:-1],
         tokenize=True,
         add_generation_prompt=True,
@@ -202,35 +196,35 @@ def verify_assistant_only_mask(processor, sample_messages):
     prefix_ids = to_list(prefix["input_ids"])
 
     assistant_mask = full.get("assistant_masks")
-    if assistant_mask is None:
-        assistant_mask = full.get("assistant_tokens_mask")
 
     if assistant_mask is None:
         raise RuntimeError(
-            "The chat template did not return an assistant token mask. "
-            "Do not start SFT training."
+            "Assistant token mask was not returned. "
+            "SFT training must not continue."
         )
 
     assistant_mask = to_list(assistant_mask)
 
     if len(input_ids) != len(assistant_mask):
-        raise RuntimeError("Assistant mask and input token lengths differ.")
+        raise RuntimeError("Input IDs and assistant mask lengths differ.")
 
     if input_ids[:len(prefix_ids)] != prefix_ids:
         raise RuntimeError(
-            "Chat template is not prefix-preserving; mask verification failed."
+            "Prompt is not a prefix of the full conversation."
         )
 
     if any(assistant_mask[:len(prefix_ids)]):
-        raise RuntimeError("System or user tokens are included in the loss mask.")
+        raise RuntimeError(
+            "Prompt tokens are incorrectly included in the loss."
+        )
 
     if not any(assistant_mask[len(prefix_ids):]):
-        raise RuntimeError("No assistant target tokens are included in the loss mask.")
+        raise RuntimeError(
+            "No assistant target tokens are included in the loss."
+        )
 
     print(
-        "Assistant-only mask verified:",
-        sum(assistant_mask),
-        "assistant tokens;",
-        len(prefix_ids),
-        "prompt tokens excluded."
+        "Assistant-only masking verified:",
+        f"{sum(assistant_mask)} assistant tokens;",
+        f"{len(prefix_ids)} prompt tokens excluded."
     )
