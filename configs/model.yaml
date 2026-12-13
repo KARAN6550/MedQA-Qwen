@@ -1,0 +1,21 @@
+# Base model
+model_id: Qwen/Qwen3.5-2B
+model_revision: null  # Resolve and record at first run
+
+# Model loading
+trust_remote_code: false
+attn_implementation: sdpa
+
+# Quantization
+load_in_4bit: true
+bnb_4bit_quant_type: nf4
+bnb_4bit_use_double_quant: true
+
+# Precision
+compute_dtype: float16
+fp16: true
+bf16: false
+
+# Training settings
+use_cache: false
+freeze_vision_encoder: true
