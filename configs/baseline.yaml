@@ -1,3 +1,4 @@
+
 # Baseline experiment configuration
 
 run_name: baseline_evaluation
@@ -11,17 +12,14 @@ data:
   medqa_test: data/processed/medqa_test.jsonl
   pubmedqa_test: data/processed/pubmedqa_test.jsonl
 
+# Few-shot evaluation
 few_shot:
   n_examples: 3
 
 # Generation settings
 generation:
   do_sample: false
-  max_new_tokens: 164
-
-# Few-shot evaluation
-few_shot:
-  num_examples: 3
+  max_new_tokens: 64
 
 # Evaluation datasets
 evaluation:
@@ -33,7 +31,7 @@ openai:
   enabled: false
   openai_model_id: gpt-6.3-astra
   max_openai_usd: 3.0
-  max_output_tokens: 164
+  max_output_tokens: 64
   openai_smoke_examples: 10
   reasoning_effort: low
   budget_safety_multiplier: 1.5
