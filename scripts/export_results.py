@@ -218,6 +218,10 @@ def collect_results(
             continue
 
         for path in sorted(directory.rglob("*.jsonl")):
+            # Error-analysis files intentionally repeat failed predictions.
+            # They are not a second evaluation run and must not be aggregated.
+            if path.name.startswith("errors_") or path.name.startswith("openai_errors_"):
+                continue
             records = read_jsonl(path)
 
             if not records:
