@@ -534,6 +534,7 @@ def train_dpo(
         processor=processor,
         output_dir=output_dir / "adapter",
         config=config,
+        overwrite=bool(config.get("overwrite_adapter", False)),
         metadata={
             "run_name": config.get("run_name", "dpo_experiment"),
             "training_metrics": training_result.metrics,
