@@ -2,6 +2,8 @@
 
 run_name: dpo_pubmedqa_250
 seed: 42
+preference_data: data/processed/pubmedqa_dpo_pairs.jsonl
+output_dir: outputs/dpo/dpo_pubmedqa_250
 
 # Dataset
 preference_pairs: 250
