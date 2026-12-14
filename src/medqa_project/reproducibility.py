@@ -171,3 +171,9 @@ def fingerprint_data(data: Any) -> str:
     )
 
     return hashlib.sha256(serialized.encode("utf-8")).hexdigest()
+
+
+
+def set_seed(seed: int = 42, deterministic: bool = False) -> None:
+    """Compatibility alias for the project's global reproducibility seed."""
+    set_global_seed(seed=seed, deterministic=deterministic)
