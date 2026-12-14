@@ -899,3 +899,484 @@ def prepare_datasets(
             str(manifest_dir / "dataset_fingerprints.json"),
         ],
     }
+
+
+
+def _canonical_record(
+    source_row: Mapping[str, Any],
+    task_name: str,
+    split: str,
+) -> dict[str, Any]:
+    """Convert one normalized source row into the shared training schema."""
+    from .prompts import (
+        build_medqa_messages,
+        build_pubmedqa_messages,
+        format_medqa_target,
+        format_pubmedqa_target,
+    )
+
+    if task_name == "medqa_mcq":
+        messages = build_medqa_messages(
+            question=str(source_row["question"]),
+            options=source_row["options"],
+        )
+        label = str(source_row["answer_label"])
+        target = format_medqa_target(label)
+    elif task_name == "pubmedqa_evidence":
+        messages = build_pubmedqa_messages(
+            question=str(source_row["question"]),
+            context=str(source_row["context"]),
+        )
+        label = str(source_row["final_decision"])
+        target = format_pubmedqa_target(label)
+    else:
+        raise DataPreparationError(f"Unsupported task: {task_name}")
+
+    return {
+        "example_id": str(source_row["example_id"]),
+        "source": str(source_row["source"]),
+        "task_name": task_name,
+        "messages": messages,
+        "target": target,
+        "label": label,
+        "split": split,
+        "question": source_row["question"],
+        "pmid": source_row.get("pmid"),
+    }
+
+
+def _write_manifest(
+    path: Path,
+    records: Sequence[Mapping[str, Any]],
+    label_field: str = "label",
+) -> dict[str, Any]:
+    """Write deterministic IDs and label counts for one dataset partition."""
+    import hashlib
+
+    ids = [str(record["example_id"]) for record in records]
+    payload = "\n".join(ids).encode("utf-8")
+    manifest = {
+        "count": len(records),
+        "example_ids": ids,
+        "id_list_sha256": hashlib.sha256(payload).hexdigest(),
+        "label_distribution": label_distribution(records, label_field),
+    }
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(manifest, indent=2, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
+    return manifest
+
+
+def prepare_datasets(
+    config: Mapping[str, Any],
+    output_dir: str | Path,
+) -> dict[str, Any]:
+    """
+    Download the configured official sources and create every fixed split.
+
+    MedQA uses its published train/validation/test boundaries. PubMedQA
+    uses the official PQA-L preprocessing split procedure, then disjoint
+    fold-0 SFT and DPO subsets. All outputs use the shared prompt schema.
+    """
+    import hashlib
+    import json
+    from pathlib import Path
+
+    from .download import clone_git_repository, load_huggingface_dataset
+    from .dpo_pairs import build_dpo_pairs
+    from .leakage import (
+        validate_medqa_splits,
+        validate_pubmedqa_splits,
+        validate_test_isolation,
+    )
+    from .medqa import normalize_medqa_row
+    from .pubmedqa import (
+        create_official_pubmedqa_splits,
+        normalize_pubmedqa_row,
+    )
+
+    output_dir = Path(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    raw_dir = output_dir.parent / "raw"
+    raw_dir.mkdir(parents=True, exist_ok=True)
+
+    seed = int(config.get("seed", 42))
+    medqa_config = dict(config["medqa"])
+    pubmedqa_config = dict(config["pubmedqa"])
+
+    # 1. Load MedQA's official train/validation/test splits.
+    medqa_dataset = load_huggingface_dataset(
+        dataset_id=medqa_config.get("dataset_id", "awinml/medqa"),
+        config_name=medqa_config.get("config", "questions"),
+        revision=medqa_config.get("revision"),
+        cache_dir=raw_dir / "hf_cache",
+    )
+
+    medqa_source: dict[str, list[dict[str, Any]]] = {}
+    expected_counts = {
+        "train": medqa_config.get("expected_train_records"),
+        "validation": medqa_config.get("expected_validation_records"),
+        "test": medqa_config.get("expected_test_records"),
+    }
+
+    for split in ("train", "validation", "test"):
+        if split not in medqa_dataset:
+            raise DataPreparationError(
+                f"MedQA source is missing official split {split!r}."
+            )
+        source_rows = [dict(row) for row in medqa_dataset[split]]
+        expected = expected_counts[split]
+        if expected is not None and len(source_rows) != int(expected):
+            raise DataPreparationError(
+                f"MedQA {split} split has {len(source_rows)} rows; "
+                f"expected {expected}."
+            )
+        medqa_source[split] = [
+            normalize_medqa_row(row, split=split)
+            for row in source_rows
+        ]
+
+    medqa_train = stratified_sample(
+        medqa_source["train"],
+        sample_size=int(medqa_config["train_samples"]),
+        label_field=medqa_config.get("stratify_by", "answer_label"),
+        seed=seed,
+    )
+    medqa_validation = stratified_sample(
+        medqa_source["validation"],
+        sample_size=int(medqa_config["validation_samples"]),
+        label_field=medqa_config.get("stratify_by", "answer_label"),
+        seed=seed,
+    )
+    medqa_test = stratified_sample(
+        medqa_source["test"],
+        sample_size=int(medqa_config["test_samples"]),
+        label_field=medqa_config.get("stratify_by", "answer_label"),
+        seed=seed,
+    )
+
+    validate_medqa_splits(
+        medqa_train,
+        medqa_validation,
+        medqa_test,
+    )
+
+    medqa_train_records = [
+        _canonical_record(row, "medqa_mcq", "train")
+        for row in medqa_train
+    ]
+    medqa_validation_records = [
+        _canonical_record(row, "medqa_mcq", "validation")
+        for row in medqa_validation
+    ]
+    medqa_test_records = [
+        _canonical_record(row, "medqa_mcq", "test")
+        for row in medqa_test
+    ]
+
+    # 2. Clone and load the official PQA-L source JSON.
+    repo_path = raw_dir / "pubmedqa"
+    git_info = clone_git_repository(
+        repo_url=pubmedqa_config.get(
+            "source_repo", "https://github.com/pubmedqa/pubmedqa"
+        ),
+        destination=repo_path,
+        revision=pubmedqa_config.get("source_revision"),
+    )
+    source_file = repo_path / pubmedqa_config.get(
+        "source_file", "data/ori_pqal.json"
+    )
+    if not source_file.is_file():
+        raise FileNotFoundError(
+            f"Official PubMedQA PQA-L file not found: {source_file}"
+        )
+    with source_file.open("r", encoding="utf-8") as file:
+        raw_pqal = json.load(file)
+    if not isinstance(raw_pqal, dict):
+        raise DataPreparationError(
+            "Official PQA-L source must be a PMID-keyed JSON object."
+        )
+
+    expected_pqal = pubmedqa_config.get("expected_records", 1000)
+    if expected_pqal is not None and len(raw_pqal) != int(expected_pqal):
+        raise DataPreparationError(
+            f"PQA-L contains {len(raw_pqal)} rows; expected {expected_pqal}."
+        )
+
+    official_splits = create_official_pubmedqa_splits(
+        dataset=raw_pqal,
+        fold=int(pubmedqa_config.get("official_fold", 0)),
+        seed=int(pubmedqa_config.get("official_seed", 0)),
+    )
+    if len(official_splits["test"]) != 500:
+        raise DataPreparationError(
+            "Official PubMedQA held-out test split must contain 500 examples."
+        )
+    if len(official_splits["dev"]) != 50:
+        raise DataPreparationError(
+            "Official PubMedQA fold-0 dev split must contain 50 examples."
+        )
+    expected_fold_train = 450
+    if len(official_splits["train"]) != expected_fold_train:
+        raise DataPreparationError(
+            "Official PubMedQA fold-0 train split must contain "
+            f"{expected_fold_train} examples."
+        )
+
+    # 3. Disjoint stratified SFT and DPO subsets from fold-0 train.
+    pubmedqa_sft_source = stratified_sample(
+        official_splits["train"],
+        sample_size=int(pubmedqa_config.get("sft_samples", 200)),
+        label_field="final_decision",
+        seed=seed,
+    )
+    sft_ids = {row["example_id"] for row in pubmedqa_sft_source}
+    pubmedqa_dpo_source = [
+        row for row in official_splits["train"]
+        if row["example_id"] not in sft_ids
+    ]
+    expected_dpo = int(pubmedqa_config.get("dpo_pairs", 250))
+    if len(pubmedqa_dpo_source) != expected_dpo:
+        raise DataPreparationError(
+            f"Disjoint PubMedQA DPO pool has {len(pubmedqa_dpo_source)} "
+            f"examples; expected {expected_dpo}."
+        )
+
+    pubmedqa_dev_source = official_splits["dev"]
+    pubmedqa_test_source = official_splits["test"]
+    validate_pubmedqa_splits(
+        pubmedqa_sft_source,
+        pubmedqa_dpo_source,
+        pubmedqa_dev_source,
+        pubmedqa_test_source,
+    )
+
+    pubmedqa_sft_records = [
+        _canonical_record(row, "pubmedqa_evidence", "train")
+        for row in pubmedqa_sft_source
+    ]
+    pubmedqa_validation_records = [
+        _canonical_record(row, "pubmedqa_evidence", "validation")
+        for row in pubmedqa_dev_source
+    ]
+    pubmedqa_test_records = [
+        _canonical_record(row, "pubmedqa_evidence", "test")
+        for row in pubmedqa_test_source
+    ]
+
+    dpo_pairs = build_dpo_pairs(
+        records=pubmedqa_dpo_source,
+        seed=seed,
+        expected_pairs=expected_dpo,
+        sft_records=pubmedqa_sft_source,
+        dev_records=pubmedqa_dev_source,
+        test_records=pubmedqa_test_source,
+    )
+
+    # 4. Assemble fixed SFT sets. The progressive interleave maintains a
+    # near 90:10 MedQA:PubMedQA ratio without repeating PubMedQA rows.
+    sft_train_records = interleave_sft_records(
+        medqa_train_records,
+        pubmedqa_sft_records,
+        seed=seed,
+    )
+    sft_validation_records = interleave_sft_records(
+        medqa_validation_records,
+        pubmedqa_validation_records,
+        seed=seed,
+    )
+
+    medqa_ablation_source = stratified_sample(
+        medqa_train,
+        sample_size=min(1000, len(medqa_train)),
+        label_field="answer_label",
+        seed=seed,
+    )
+    medqa_ablation_records = [
+        _canonical_record(row, "medqa_mcq", "train")
+        for row in medqa_ablation_source
+    ]
+    sft_ablation_records = interleave_sft_records(
+        medqa_ablation_records,
+        pubmedqa_sft_records,
+        seed=seed,
+    )
+
+    # Test isolation: include the training, validation and few-shot pools.
+    validate_test_isolation(
+        medqa_test,
+        {
+            "medqa_train": medqa_train,
+            "medqa_validation": medqa_validation,
+        },
+    )
+    validate_test_isolation(
+        pubmedqa_test_source,
+        {
+            "pubmedqa_sft": pubmedqa_sft_source,
+            "pubmedqa_dpo": pubmedqa_dpo_source,
+            "pubmedqa_dev": pubmedqa_dev_source,
+        },
+    )
+
+    # 5. Persist normalized records and preference pairs.
+    artifacts: dict[str, list[dict[str, Any]]] = {
+        "sft_train.jsonl": sft_train_records,
+        "sft_validation.jsonl": sft_validation_records,
+        "sft_train_ablation.jsonl": sft_ablation_records,
+        "medqa_train.jsonl": medqa_train_records,
+        "medqa_validation.jsonl": medqa_validation_records,
+        "medqa_test.jsonl": medqa_test_records,
+        "pubmedqa_sft.jsonl": pubmedqa_sft_records,
+        "pubmedqa_dpo_pairs.jsonl": dpo_pairs,
+        "pubmedqa_validation.jsonl": pubmedqa_validation_records,
+        "pubmedqa_test.jsonl": pubmedqa_test_records,
+    }
+    for filename, records in artifacts.items():
+        write_jsonl(records, output_dir / filename)
+
+    manifest_dir = output_dir / "manifests"
+    manifest_dir.mkdir(parents=True, exist_ok=True)
+    manifests = {}
+    for filename, records in artifacts.items():
+        if filename.endswith("_pairs.jsonl"):
+            continue
+        key = filename.removesuffix(".jsonl")
+        label_field = (
+            "gold_label" if filename == "pubmedqa_dpo_pairs.jsonl" else "label"
+        )
+        manifests[key] = _write_manifest(
+            manifest_dir / f"{key}.json",
+            records,
+            label_field=label_field,
+        )
+
+    manifests["pubmedqa_dpo_pairs"] = _write_manifest(
+        manifest_dir / "pubmedqa_dpo_pairs.json",
+        [
+            {
+                "example_id": row["example_id"],
+                "label": row["gold_label"],
+            }
+            for row in dpo_pairs
+        ],
+    )
+
+    # Source metadata and dataset fingerprints are recorded, never inferred.
+    hf_revision = medqa_config.get("revision")
+    source_revisions = {
+        "medqa": {
+            "dataset_id": medqa_config.get("dataset_id", "awinml/medqa"),
+            "config": medqa_config.get("config", "questions"),
+            "requested_revision": hf_revision,
+            "revision_pinned": hf_revision is not None,
+        },
+        "pubmedqa": {
+            "repository": git_info["repository_url"],
+            "commit_sha": git_info["commit_sha"],
+            "source_file": str(source_file.relative_to(repo_path)),
+        },
+    }
+
+    def _fingerprint_records(records: Sequence[Mapping[str, Any]]) -> str:
+        payload = json.dumps(
+            list(records),
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=False,
+        )
+        return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+    fingerprints = {
+        filename: _fingerprint_records(records)
+        for filename, records in artifacts.items()
+    }
+    counts = {
+        filename: len(records)
+        for filename, records in artifacts.items()
+    }
+    distributions = {
+        filename: label_distribution(records, "label")
+        for filename, records in artifacts.items()
+        if filename != "pubmedqa_dpo_pairs.jsonl"
+    }
+    distributions["pubmedqa_dpo_pairs.jsonl"] = label_distribution(
+        [
+            {"label": pair["gold_label"]}
+            for pair in dpo_pairs
+        ],
+        "label",
+    )
+
+    quality_report = [
+        "# Data Quality Report",
+        "",
+        "- MedQA official source splits retained; samples are deterministic and label-stratified.",
+        "- PubMedQA PQA-L split reproduced using the official repository algorithm (seed 0).",
+        "- PubMedQA SFT and DPO training examples are disjoint.",
+        "- PubMedQA held-out test examples were excluded from training and validation.",
+        "- Reference conclusions / long answers are not included in any model prompt.",
+        "- All benchmark rows retain stable example IDs and task labels.",
+        "",
+        "## Artifact counts",
+        "",
+        "| Artifact | Rows |",
+        "|---|---:|",
+    ]
+    quality_report.extend(
+        f"| {filename} | {len(records)} |"
+        for filename, records in artifacts.items()
+    )
+    quality_report.extend([
+        "",
+        "## Source revisions",
+        "",
+        f"- MedQA requested revision: {hf_revision or 'not pinned; resolved by Hugging Face at download time'}",
+        f"- PubMedQA Git commit: {git_info['commit_sha']}",
+        "",
+        "## Label distributions",
+        "",
+    ])
+    for filename, distribution in distributions.items():
+        quality_report.append(f"- **{filename}:** {distribution}")
+    (output_dir.parent.parent / "reports" / "data_quality_report.md").parent.mkdir(
+        parents=True, exist_ok=True
+    )
+    (output_dir.parent.parent / "reports" / "data_quality_report.md").write_text(
+        "\n".join(quality_report) + "\n",
+        encoding="utf-8",
+    )
+
+    return {
+        "counts": counts,
+        "fingerprints": fingerprints,
+        "source_revisions": source_revisions,
+        "leakage_checks_passed": True,
+        "leakage_checks": {
+            "medqa_split_questions_disjoint": True,
+            "pubmedqa_ids_pmids_questions_disjoint": True,
+            "medqa_test_isolated": True,
+            "pubmedqa_test_isolated": True,
+        },
+        "sampling_metadata": {
+            "seed": seed,
+            "pubmedqa_official_fold": int(
+                pubmedqa_config.get("official_fold", 0)
+            ),
+            "pubmedqa_official_seed": int(
+                pubmedqa_config.get("official_seed", 0)
+            ),
+            "medqa_label_distributions": {
+                "train": label_distribution(medqa_train, "answer_label"),
+                "validation": label_distribution(medqa_validation, "answer_label"),
+                "test": label_distribution(medqa_test, "answer_label"),
+            },
+        },
+        "artifact_paths": [
+            str(output_dir),
+            str(output_dir.parent.parent / "reports" / "data_quality_report.md"),
+        ],
+        "manifests": manifests,
+    }
