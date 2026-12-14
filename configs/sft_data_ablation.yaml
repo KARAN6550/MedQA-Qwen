@@ -2,6 +2,9 @@
 
 run_name: sft_data_ablation_1000
 seed: 42
+train_data: data/processed/sft_train_ablation.jsonl
+eval_data: data/processed/sft_validation.jsonl
+output_dir: outputs/sft/sft_data_ablation_1000
 
 # Dataset size
 medqa_train_samples: 1000
