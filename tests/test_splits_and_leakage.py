@@ -1,189 +1,237 @@
+"""Tests for deterministic sampling and leakage prevention.
 
-"""Tests for deterministic dataset splits and data leakage prevention."""
+The current data utilities provide stratified sampling, SFT interleaving,
+and partition-leakage checks. They do not currently expose an official
+PubMedQA fold-construction function, so these tests cover implemented
+contracts without pretending that fold construction exists.
+"""
 
 import pytest
 
-from medqa_project.data.pubmedqa import (
-    create_official_pubmedqa_splits,
+from medqa_project.data.prepare import (
+    interleave_sft_records,
+    stratified_sample,
 )
-from medqa_project.data.leakage import assert_no_leakage
+from medqa_project.data.leakage import (
+    DataLeakageError,
+    assert_no_partition_overlap,
+    filter_pubmedqa_expansion,
+    normalize_question,
+    normalized_question_hash,
+    validate_medqa_splits,
+    validate_pubmedqa_splits,
+    validate_test_isolation,
+)
 
 
-def make_pubmedqa_records():
-    """Create 1,000 synthetic records with balanced labels."""
-
-    labels = ["yes", "no", "maybe"]
-    records = []
-
-    for index in range(1000):
-        records.append({
-            "pubid": str(100000 + index),
-            "example_id": f"pubmedqa_{index:04d}",
-            "question": (
-                f"Does intervention {index} improve the measured outcome?"
-            ),
-            "context": [f"Synthetic abstract context {index}."],
-            "final_decision": labels[index % len(labels)],
-        })
-
-    return records
-
-
-def get_partition_ids(splits):
-    """Extract example IDs from each partition."""
-
-    return {
-        partition: {
-            record["example_id"]
-            for record in records
+def make_labelled_records(count=90):
+    """Return synthetic records with three balanced labels."""
+    labels = ("yes", "no", "maybe")
+    return [
+        {
+            "example_id": f"record_{index:04d}",
+            "question": f"Unique research question number {index}?",
+            "label": labels[index % len(labels)],
         }
-        for partition, records in splits.items()
+        for index in range(count)
+    ]
+
+
+def make_pubmedqa_record(index, label="yes"):
+    """Create one minimal normalized PubMedQA record."""
+    return {
+        "example_id": f"pubmed_{index:04d}",
+        "pmid": str(100000 + index),
+        "question": f"Does study {index} support the measured outcome?",
+        "context": f"Abstract context for study {index}.",
+        "final_decision": label,
     }
 
 
-def test_pubmedqa_split_has_expected_sizes():
-    records = make_pubmedqa_records()
+def test_stratified_sample_has_requested_size_and_label_proportions():
+    records = make_labelled_records(90)
 
-    splits = create_official_pubmedqa_splits(
+    selected = stratified_sample(
         records,
-        seed=0,
-        fold=0,
+        sample_size= 30,
+        label_field="label",
+        seed=42,
     )
 
-    assert len(splits["train"]) == 450
-    assert len(splits["dev"]) == 50
-    assert len(splits["test"]) == 500
+    assert len(selected) == 30
+    assert len({record["example_id"] for record in selected}) == 30
+    assert {
+        label: sum(record["label"] == label for record in selected)
+        for label in ("yes", "no", "maybe")
+    } == {"yes": 10, "no": 10, "maybe": 10}
 
 
-def test_pubmedqa_split_is_deterministic():
-    records = make_pubmedqa_records()
+def test_stratified_sample_is_deterministic_for_same_seed():
+    records = make_labelled_records(90)
 
-    first = create_official_pubmedqa_splits(
+    first = stratified_sample(
         records,
-        seed=0,
-        fold=0,
+        sample_size= 30,
+        label_field="label",
+        seed=19,
+    )
+    second = stratified_sample(
+        records,
+        sample_size= 30,
+        label_field="label",
+        seed=19,
     )
 
-    second = create_official_pubmedqa_splits(
-        records,
-        seed=0,
-        fold=0,
+    assert [row["example_id"] for row in first] == [
+        row["example_id"] for row in second
+    ]
+
+
+def test_stratified_sample_rejects_duplicate_example_ids():
+    records = make_labelled_records(6)
+    records[1]["example_id"] = records[0]["example_id"]
+
+    with pytest.raises(ValueError, match="Duplicate example ID"):
+        stratified_sample(
+            records,
+            sample_size=3,
+            label_field="label",
+            seed=42,
+        )
+
+
+def test_interleave_sft_records_preserves_all_rows_and_is_deterministic():
+    medqa = [
+        {"example_id": f"medqa_{index}", "source": "medqa"}
+        for index in range(9)
+    ]
+    pubmedqa = [
+        {"example_id": f"pubmedqa_{index}", "source": "pubmedqa"}
+        for index in range(2)
+    ]
+
+    first = interleave_sft_records(medqa, pubmedqa, seed=42)
+    second = interleave_sft_records(medqa, pubmedqa, seed=42)
+
+    assert len(first) == len(medqa) + len(pubmedqa)
+    assert sorted(row["example_id"] for row in first) == sorted(
+        [row["example_id"] for row in medqa + pubmedqa]
+    )
+    assert [row["example_id"] for row in first] == [
+        row["example_id"] for row in second
+    ]
+
+
+def test_question_normalization_and_hash_are_stable():
+    first = "Does this treatment improve survival?"
+    equivalent = "  DOES THIS TREATMENT IMPROVE SURVIVAL?  "
+
+    assert normalize_question(first) == normalize_question(equivalent)
+    assert normalized_question_hash(first) == normalized_question_hash(
+        equivalent
     )
 
-    first_ids = get_partition_ids(first)
-    second_ids = get_partition_ids(second)
 
-    assert first_ids == second_ids
-
-
-def test_pubmedqa_partitions_are_disjoint():
-    records = make_pubmedqa_records()
-
-    splits = create_official_pubmedqa_splits(
-        records,
-        seed=0,
-        fold=0,
-    )
-
-    train_ids = {
-        record["example_id"] for record in splits["train"]
-    }
-    dev_ids = {
-        record["example_id"] for record in splits["dev"]
-    }
-    test_ids = {
-        record["example_id"] for record in splits["test"]
-    }
-
-    assert train_ids.isdisjoint(dev_ids)
-    assert train_ids.isdisjoint(test_ids)
-    assert dev_ids.isdisjoint(test_ids)
-
-    assert len(train_ids | dev_ids | test_ids) == 1000
-
-
-def test_leakage_checker_accepts_clean_partitions():
+def test_assert_no_partition_overlap_accepts_clean_ids():
     partitions = {
-        "medqa_train": [
-            {
-                "example_id": "m1",
-                "question": "Question about condition one",
-            },
-        ],
-        "medqa_validation": [
-            {
-                "example_id": "m2",
-                "question": "Question about condition two",
-            },
-        ],
-        "medqa_test": [
-            {
-                "example_id": "m3",
-                "question": "Question about condition three",
-            },
-        ],
+        "train": [{"example_id": "train_1"}, {"example_id": "train_2"}],
+        "validation": [{"example_id": "validation_1"}],
+        "test": [{"example_id": "test_1"}],
     }
 
-    assert_no_leakage(partitions)
+    assert assert_no_partition_overlap(partitions, field="example_id")
 
 
-def test_leakage_checker_rejects_duplicate_ids():
+def test_assert_no_partition_overlap_rejects_cross_partition_duplicates():
     partitions = {
-        "train": [
-            {
-                "example_id": "duplicate_id",
-                "question": "First question",
-            },
-        ],
-        "test": [
-            {
-                "example_id": "duplicate_id",
-                "question": "Second question",
-            },
-        ],
+        "train": [{"example_id": "duplicate_id"}],
+        "test": [{"example_id": "duplicate_id"}],
     }
 
-    with pytest.raises((ValueError, AssertionError)):
-        assert_no_leakage(partitions)
+    with pytest.raises(DataLeakageError, match="leakage detected"):
+        assert_no_partition_overlap(partitions, field="example_id")
 
 
-def test_leakage_checker_rejects_duplicate_questions():
-    partitions = {
-        "train": [
-            {
-                "example_id": "train_1",
-                "question": "Does this treatment improve survival?",
-            },
-        ],
-        "test": [
-            {
-                "example_id": "test_1",
-                "question": "  DOES THIS TREATMENT IMPROVE SURVIVAL?  ",
-            },
-        ],
+def test_validate_medqa_splits_accepts_disjoint_questions():
+    train = [{"question": "Question about condition one"}]
+    validation = [{"question": "Question about condition two"}]
+    test = [{"question": "Question about condition three"}]
+
+    assert validate_medqa_splits(train, validation, test)
+
+
+def test_validate_medqa_splits_rejects_normalized_question_overlap():
+    train = [{"question": "Does this treatment improve survival?"}]
+    validation = [{"question": "  DOES THIS TREATMENT IMPROVE SURVIVAL?  "}]
+    test = [{"question": "A different test question?"}]
+
+    with pytest.raises(DataLeakageError, match="question_hash leakage"):
+        validate_medqa_splits(train, validation, test)
+
+
+def test_validate_pubmedqa_splits_accepts_disjoint_partitions():
+    sft = [make_pubmedqa_record(1)]
+    dpo = [make_pubmedqa_record(2, "no")]
+    dev = [make_pubmedqa_record(3, "maybe")]
+    test = [make_pubmedqa_record(4)]
+
+    assert validate_pubmedqa_splits(sft, dpo, dev, test)
+
+
+@pytest.mark.parametrize(
+    "duplicate_field",
+    ["example_id", "pmid", "question"],
+)
+def test_validate_pubmedqa_splits_rejects_overlap(duplicate_field):
+    sft_record = make_pubmedqa_record(1)
+    dpo_record = make_pubmedqa_record(2, "no")
+    dpo_record[duplicate_field] = sft_record[duplicate_field]
+
+    with pytest.raises(DataLeakageError):
+        validate_pubmedqa_splits(
+            sft=[sft_record],
+            dpo=[dpo_record],
+            dev=[make_pubmedqa_record(3, "maybe")],
+            test=[make_pubmedqa_record(4)],
+        )
+
+
+def test_validate_test_isolation_accepts_disjoint_training_pools():
+    test = [make_pubmedqa_record(1)]
+    pools = {
+        "sft": [make_pubmedqa_record(2)],
+        "dpo": [make_pubmedqa_record(3, "no")],
+        "dev": [make_pubmedqa_record(4, "maybe")],
     }
 
-    with pytest.raises((ValueError, AssertionError)):
-        assert_no_leakage(partitions)
+    assert validate_test_isolation(test, pools)
 
 
-def test_leakage_checker_rejects_duplicate_pubmed_ids():
-    partitions = {
-        "pubmedqa_sft": [
-            {
-                "example_id": "sft_1",
-                "pubid": "12345",
-                "question": "Question one",
-            },
-        ],
-        "pubmedqa_dpo": [
-            {
-                "example_id": "dpo_1",
-                "pubid": "12345",
-                "question": "Question two",
-            },
-        ],
-    }
+def test_validate_test_isolation_rejects_duplicate_test_id_in_pool():
+    test = [make_pubmedqa_record(1)]
+    pools = {"sft": [make_pubmedqa_record(2)]}
+    pools["sft"][0]["example_id"] = test[0]["example_id"]
 
-    with pytest.raises((ValueError, AssertionError)):
-        assert_no_leakage(partitions)
+    with pytest.raises(DataLeakageError, match="ID leakage"):
+        validate_test_isolation(test, pools)
+
+
+def test_validate_test_isolation_rejects_duplicate_test_question_in_pool():
+    test = [make_pubmedqa_record(1)]
+    pools = {"sft": [make_pubmedqa_record(2)]}
+    pools["sft"][0]["question"] = test[0]["question"].upper()
+
+    with pytest.raises(DataLeakageError, match="question leakage"):
+        validate_test_isolation(test, pools)
+
+
+def test_filter_pubmedqa_expansion_removes_existing_pqa_l_pmids():
+    pqa_l = [make_pubmedqa_record(1)]
+    expansion = [
+        {"pmid": pqa_l[0]["pmid"], "example_id": "already_in_pqa_l"},
+        {"pmid": "999999", "example_id": "new_record"},
+    ]
+
+    filtered = filter_pubmedqa_expansion(expansion, pqa_l)
+
+    assert [record["example_id"] for record in filtered] == ["new_record"]
