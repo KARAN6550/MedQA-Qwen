@@ -199,7 +199,6 @@ def run_baselines(
     train_records = read_jsonl(resolve_path(
         config.get("data", {}).get("sft_train", data_dir / "sft_train.jsonl")
     ))
-    _validate_records(train_records, "medqa_mcq", require_target=True)
     for task_name in ("medqa_mcq", "pubmedqa_evidence"):
         _validate_records(
             [row for row in train_records if row.get("task_name") == task_name],
@@ -296,24 +295,7 @@ def run_baselines(
         ):
             raise ValueError("OpenAI reasoning_efforts contains an invalid or duplicate effort.")
 
-        # Produce local zero-shot comparison rows on exactly the external subset.
-        for task_key, (task_name, _) in TASKS.items():
-            shared_local_name = f"{run_name}_qwen_openai_shared_{task_key}"
-            local_summary = evaluate_local(
-                model=loaded.model,
-                processor=loaded.processor,
-                records=shared_records[task_key],
-                task_name=task_name,
-                output_dir=output_dir,
-                run_name=shared_local_name,
-                model_id=loaded.model_id,
-                max_new_tokens=max_new_tokens,
-                seed=seed,
-            )
-            _log_evaluation_run(
-                shared_local_name, config, local_summary, loaded.model_id
-            )
-            results["local"][f"openai_shared_zero_shot_{task_key}"] = local_summary
+        results["comparison_subsets"] = {}
 
         allocation_fraction = float(
             openai_config.get("shared_budget_per_run_fraction", 0.25)
@@ -367,7 +349,52 @@ def run_baselines(
                     summary,
                     call_config["openai_model_id"],
                 )
-                results["openai"][f"{effort}_{task_key}"] = summary
+
+                # API evaluation may stop at the smoke subset or at the
+                # per-run budget guard. Match local predictions to the exact
+                # IDs actually attempted, never to the larger requested set.
+                api_prediction_path = Path(summary["artifacts"]["predictions"])
+                api_predictions = read_jsonl(api_prediction_path)
+                attempted_ids = {
+                    str(row["example_id"]) for row in api_predictions
+                }
+                attempted_records = [
+                    row for row in shared_records[task_key]
+                    if str(row["example_id"]) in attempted_ids
+                ]
+                if not attempted_records:
+                    raise RuntimeError(
+                        f"No attempted OpenAI IDs found for {effort}/{task_key}."
+                    )
+                if {str(row["example_id"]) for row in attempted_records} != attempted_ids:
+                    raise RuntimeError(
+                        "OpenAI attempted IDs are not a subset of the selected shared manifest."
+                    )
+
+                matched_local_name = (
+                    f"{run_name}_qwen_openai_{effort}_matched_{task_key}"
+                )
+                matched_local_summary = evaluate_local(
+                    model=loaded.model,
+                    processor=loaded.processor,
+                    records=attempted_records,
+                    task_name=task_name,
+                    output_dir=output_dir,
+                    run_name=matched_local_name,
+                    model_id=loaded.model_id,
+                    max_new_tokens=max_new_tokens,
+                    seed=seed,
+                )
+                _log_evaluation_run(
+                    matched_local_name,
+                    config,
+                    matched_local_summary,
+                    loaded.model_id,
+                )
+                comparison_key = f"{effort}_{task_key}"
+                results["comparison_subsets"][comparison_key] = sorted(attempted_ids)
+                results["local"][f"openai_matched_{comparison_key}"] = matched_local_summary
+                results["openai"][comparison_key] = summary
     else:
         logger.info(
             "OpenAI disabled. Set openai.enabled=true and provide the API key "
