@@ -6,10 +6,18 @@ seed: 42
 # Base model
 model_id: Qwen/Qwen3.5-2B
 
+data:
+  sft_train: data/processed/sft_train.jsonl
+  medqa_test: data/processed/medqa_test.jsonl
+  pubmedqa_test: data/processed/pubmedqa_test.jsonl
+
+few_shot:
+  n_examples: 3
+
 # Generation settings
 generation:
   do_sample: false
-  max_new_tokens: 64
+  max_new_tokens: 164
 
 # Few-shot evaluation
 few_shot:
@@ -23,6 +31,10 @@ evaluation:
 # OpenAI external baseline
 openai:
   enabled: false
-  model_id: gpt-6.3-astra
-  smoke_test_examples: 10
-  max_openai_usd: 5.0
+  openai_model_id: gpt-6.3-astra
+  max_openai_usd: 3.0
+  max_output_tokens: 164
+  openai_smoke_examples: 10
+  reasoning_effort: low
+  budget_safety_multiplier: 1.5
+  max_retries: 3
