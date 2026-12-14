@@ -1,30 +1,51 @@
+"""Tests for model-based Qwen3.5 LoRA target-module discovery."""
 
-"""Tests for Qwen3.5 LoRA target-module discovery."""
-
+import torch.nn as nn
 import pytest
 
 from medqa_project.model.inspect_modules import (
-    find_lora_target_matches,
-    validate_lora_target_matches,
+    CANDIDATE_TARGET_MODULES,
+    LoRATargetInspectionError,
+    inspect_lora_targets,
 )
 
 
-REQUIRED_TARGET_SUFFIXES = [
-    "q_proj",
-    "k_proj",
-    "v_proj",
-    "o_proj",
-    "linear_attn.in_proj_qkv",
-    "linear_attn.in_proj_z",
-    "linear_attn.out_proj",
-]
+class DummyQwenTextAndVisionModel(nn.Module):
+    def __init__(self, omit=None):
+        super().__init__()
+        self.model = nn.Module()
+        self.model.layers = nn.ModuleList()
+        self.visual = nn.Module()
+        self.visual.blocks = nn.ModuleList()
+
+        layer0 = nn.Module()
+        layer0.self_attn = nn.Module()
+        for name in ("q_proj", "k_proj", "v_proj", "o_proj"):
+            if name != omit:
+                setattr(layer0.self_attn, name, nn.Linear(4, 4, bias=False))
+
+        layer1 = nn.Module()
+        layer1.linear_attn = nn.Module()
+        for name in ("in_proj_qkv", "in_proj_z", "out_proj"):
+            if f"linear_attn.{name}" != omit:
+                setattr(
+                    layer1.linear_attn,
+                    name,
+                    nn.Linear(4, 4, bias=False),
+                )
+        self.model.layers.extend([layer0, layer1])
+
+        visual_block = nn.Module()
+        visual_block.attn = nn.Module()
+        visual_block.attn.q_proj = nn.Linear(4, 4, bias=False)
+        self.visual.blocks.append(visual_block)
 
 
-@pytest.fixture
-def mock_module_names():
-    """Simulate text and visual model module paths."""
-
-    return [
+def test_all_required_target_suffixes_are_matched():
+    report = inspect_lora_targets(DummyQwenTextAndVisionModel())
+    assert set(report.matched_modules_by_suffix) == set(CANDIDATE_TARGET_MODULES)
+    assert all(report.matched_modules_by_suffix.values())
+    assert set(report.target_modules) == {
         "model.layers.0.self_attn.q_proj",
         "model.layers.0.self_attn.k_proj",
         "model.layers.0.self_attn.v_proj",
@@ -32,94 +53,28 @@ def mock_module_names():
         "model.layers.1.linear_attn.in_proj_qkv",
         "model.layers.1.linear_attn.in_proj_z",
         "model.layers.1.linear_attn.out_proj",
-        "visual.blocks.0.attn.q_proj",
-        "visual.blocks.0.attn.k_proj",
-    ]
+    }
 
 
-def test_all_required_target_suffixes_are_matched(mock_module_names):
-    matches = find_lora_target_matches(
-        mock_module_names,
-        REQUIRED_TARGET_SUFFIXES,
-    )
-
-    assert set(matches.keys()) == set(REQUIRED_TARGET_SUFFIXES)
-
-    for suffix in REQUIRED_TARGET_SUFFIXES:
-        assert matches[suffix], (
-            f"No module matched required target suffix: {suffix}"
-        )
+def test_missing_gated_deltanet_target_is_detected():
+    model = DummyQwenTextAndVisionModel(omit="linear_attn.in_proj_z")
+    with pytest.raises(LoRATargetInspectionError, match="linear_attn.in_proj_z"):
+        inspect_lora_targets(model)
 
 
-def test_missing_gated_deltanet_target_is_detected(mock_module_names):
-    incomplete_modules = [
-        name
-        for name in mock_module_names
-        if not name.endswith("linear_attn.in_proj_z")
-    ]
-
-    matches = find_lora_target_matches(
-        incomplete_modules,
-        REQUIRED_TARGET_SUFFIXES,
-    )
-
-    with pytest.raises((ValueError, AssertionError)):
-        validate_lora_target_matches(
-            matches,
-            REQUIRED_TARGET_SUFFIXES,
-        )
+def test_missing_standard_attention_target_is_detected():
+    model = DummyQwenTextAndVisionModel(omit="v_proj")
+    with pytest.raises(LoRATargetInspectionError, match="v_proj"):
+        inspect_lora_targets(model)
 
 
-def test_missing_standard_attention_target_is_detected(mock_module_names):
-    incomplete_modules = [
-        name
-        for name in mock_module_names
-        if not name.endswith("self_attn.v_proj")
-    ]
-
-    matches = find_lora_target_matches(
-        incomplete_modules,
-        REQUIRED_TARGET_SUFFIXES,
-    )
-
-    with pytest.raises((ValueError, AssertionError)):
-        validate_lora_target_matches(
-            matches,
-            REQUIRED_TARGET_SUFFIXES,
-        )
+def test_visual_encoder_modules_are_excluded():
+    report = inspect_lora_targets(DummyQwenTextAndVisionModel())
+    assert report.excluded_visual_modules == ["visual.blocks.0.attn.q_proj"]
+    assert all("visual" not in name.lower() for name in report.target_modules)
 
 
-def test_visual_encoder_modules_are_excluded(mock_module_names):
-    matches = find_lora_target_matches(
-        mock_module_names,
-        REQUIRED_TARGET_SUFFIXES,
-    )
-
-    matched_names = [
-        module_name
-        for module_names in matches.values()
-        for module_name in module_names
-    ]
-
-    assert all(
-        "visual" not in name.lower()
-        and "vision" not in name.lower()
-        for name in matched_names
-    )
-
-
-def test_unmatched_optional_module_does_not_silently_pass():
-    module_names = [
-        "model.layers.0.self_attn.q_proj",
-    ]
-
-    matches = find_lora_target_matches(
-        module_names,
-        REQUIRED_TARGET_SUFFIXES,
-    )
-
-    with pytest.raises((ValueError, AssertionError)):
-        validate_lora_target_matches(
-            matches,
-            REQUIRED_TARGET_SUFFIXES,
-        )
+def test_optional_incomplete_inspection_returns_missing_suffixes():
+    model = DummyQwenTextAndVisionModel(omit="k_proj")
+    report = inspect_lora_targets(model, require_all=False)
+    assert "k_proj" in report.missing_suffixes
