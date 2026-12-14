@@ -237,3 +237,122 @@ def verify_assistant_only_mask(processor, sample_messages):
         f"{sum(assistant_mask)} assistant tokens;",
         f"{len(prefix_ids)} prompt tokens excluded."
     )
+
+
+def smoke_test_sft(
+    model: Any,
+    processor: Any,
+    sample_record: dict[str, Any],
+    config: dict[str, Any],
+    output_dir: str | Path,
+) -> dict[str, Any]:
+    """Run one optimizer step and verify that a saved adapter reloads."""
+    from tempfile import TemporaryDirectory
+
+    from peft import PeftModel
+
+    from medqa_project.model.peft import count_trainable_parameters
+
+    trainable = [
+        (name, parameter)
+        for name, parameter in model.named_parameters()
+        if parameter.requires_grad
+    ]
+    if not trainable or not any("lora_" in name for name, _ in trainable):
+        raise RuntimeError("SFT smoke test requires trainable LoRA parameters.")
+
+    original = {
+        name: parameter.detach().cpu().clone()
+        for name, parameter in trainable
+    }
+    active_adapter = getattr(model, "active_adapter", "default")
+    if isinstance(active_adapter, list):
+        active_adapter = active_adapter[0]
+
+    sample_dataset = prepare_sft_dataset([sample_record])
+    verify_assistant_only_mask(processor, sample_dataset[0]["messages"])
+
+    output_dir = Path(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    smoke_args = SFTConfig(
+        output_dir=str(output_dir / "trainer_smoke"),
+        max_steps=1,
+        num_train_epochs=1,
+        learning_rate=float(config.get("learning_rate", 2e-4)),
+        per_device_train_batch_size=1,
+        gradient_accumulation_steps=1,
+        max_length=int(config.get("max_sequence_length", 1024)),
+        fp16=True,
+        bf16=False,
+        gradient_checkpointing=bool(
+            config.get("gradient_checkpointing", True)
+        ),
+        packing=False,
+        optim="adamw_torch",
+        logging_steps=1,
+        eval_strategy="no",
+        save_strategy="no",
+        report_to="none",
+        seed=int(config.get("seed", 42)),
+        data_seed=int(config.get("seed", 42)),
+        remove_unused_columns=False,
+        assistant_only_loss=True,
+    )
+
+    try:
+        trainer = SFTTrainer(
+            model=model,
+            args=smoke_args,
+            train_dataset=sample_dataset,
+            processing_class=processor,
+        )
+        result = trainer.train()
+
+        if trainer.state.global_step != 1:
+            raise RuntimeError(
+                "SFT smoke test did not complete exactly one optimizer step."
+            )
+
+        current = dict(model.named_parameters())
+        changed = any(
+            not torch.equal(original[name], current[name].detach().cpu())
+            for name in original
+        )
+        if not changed:
+            raise RuntimeError(
+                "SFT smoke test did not update any LoRA adapter parameters."
+            )
+
+        with TemporaryDirectory() as temp_dir:
+            model.save_pretrained(
+                temp_dir,
+                safe_serialization=True,
+            )
+            reload_name = "sft_smoke_roundtrip"
+            model.load_adapter(
+                temp_dir,
+                adapter_name=reload_name,
+                is_trainable=False,
+            )
+            if reload_name not in model.peft_config:
+                raise RuntimeError("Saved SFT adapter did not reload.")
+            model.delete_adapter(reload_name)
+
+        return {
+            "global_step": trainer.state.global_step,
+            "adapter_parameters_updated": True,
+            "adapter_save_reload": True,
+            "train_loss": result.training_loss,
+            "parameter_counts": count_trainable_parameters(model),
+            "assistant_only_loss_mask_verified": True,
+        }
+    finally:
+        current = dict(model.named_parameters())
+        with torch.no_grad():
+            for name, original_value in original.items():
+                current[name].copy_(
+                    original_value.to(current[name].device)
+                )
+        if active_adapter in model.peft_config:
+            model.set_adapter(active_adapter)
