@@ -56,6 +56,7 @@ def train_sft(
     eval_records: list[dict[str, Any]],
     config: dict[str, Any],
     output_dir: str | Path,
+    resume_from_checkpoint: str | Path | None = None,
 ) -> dict[str, Any]:
     """Run one configured SFT experiment."""
 
@@ -121,7 +122,13 @@ def train_sft(
     print(f"Training examples: {len(train_dataset)}")
     print(f"Evaluation examples: {len(eval_dataset)}")
 
-    training_result = trainer.train()
+    training_result = trainer.train(
+        resume_from_checkpoint=(
+            str(resume_from_checkpoint)
+            if resume_from_checkpoint is not None
+            else None
+        )
+    )
 
     evaluation_result = trainer.evaluate()
 
@@ -154,6 +161,8 @@ def train_sft(
         "eval_metrics": evaluation_result,
         "peak_vram_gb": peak_vram_gb,
         "checkpoint_path": str(checkpoint_path),
+        "log_history": trainer.state.log_history,
+        "elapsed_seconds": training_result.metrics.get("train_runtime"),
     }
 
 
