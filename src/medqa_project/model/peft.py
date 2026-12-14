@@ -221,3 +221,30 @@ def attach_lora_adapter(
     print("========================================\n")
 
     return model
+
+
+def prepare_lora_model(
+    model: Any,
+    config: Mapping[str, Any],
+    gradient_checkpointing: bool | None = None,
+) -> tuple[Any, Any]:
+    """Inspect actual text-side modules, then attach the verified LoRA adapter."""
+    from .inspect_modules import (
+        inspect_lora_targets,
+        print_lora_target_report,
+    )
+
+    report = inspect_lora_targets(model, require_all=True)
+    print_lora_target_report(report)
+    if gradient_checkpointing is None:
+        gradient_checkpointing = bool(
+            config.get("gradient_checkpointing", True)
+        )
+
+    adapted_model = attach_lora_adapter(
+        model=model,
+        target_report=report,
+        config=config,
+        gradient_checkpointing=gradient_checkpointing,
+    )
+    return adapted_model, report
