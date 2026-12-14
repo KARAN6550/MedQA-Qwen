@@ -10,12 +10,14 @@ from typing import Any
 
 from medqa_project.config import load_config
 from medqa_project.data.prepare import read_jsonl
+from medqa_project.evaluation.evaluate_local import evaluate_local
 from medqa_project.model.load import load_qwen35
 from medqa_project.reproducibility import set_seed
 from medqa_project.tracking.mlflow_utils import (
     configure_tracking,
     log_config_artifact,
     log_dict_artifact,
+    log_evaluation_summary,
     log_metric_history,
     log_params,
     log_git_metadata,
@@ -79,6 +81,7 @@ def main() -> None:
         "run_name": run_name,
         "sft_adapter_path": str(adapter_path),
         "resume_from_checkpoint": str(resume_path) if resume_path else None,
+        "overwrite_adapter": resume_path is not None,
     }
 
     set_seed(seed)
@@ -121,6 +124,12 @@ def main() -> None:
         )
         return
 
+    if (output_dir / "adapter").exists() and resume_path is None:
+        raise FileExistsError(
+            f"DPO adapter output already exists: {output_dir / 'adapter'}. "
+            "Choose a new --run-name/output-dir or explicitly resume."
+        )
+
     configure_tracking(tracking_uri=resolve_path(args.tracking_uri))
     output_dir.mkdir(parents=True, exist_ok=True)
     with start_mlflow_run(
@@ -152,6 +161,36 @@ def main() -> None:
             excluded_example_ids=excluded_ids,
         )
         log_metric_history(result.get("dpo_log_history", []))
+
+        # Evaluate DPO on the untouched validation manifests for both tasks.
+        validation_summaries = {}
+        for task_key, task_name, filename in (
+            ("medqa", "medqa_mcq", "medqa_validation.jsonl"),
+            ("pubmedqa", "pubmedqa_evidence", "pubmedqa_validation.jsonl"),
+        ):
+            rows = read_jsonl(processed / filename)
+            if any(row.get("task_name") != task_name for row in rows):
+                raise ValueError(
+                    f"{filename} contains unexpected task records."
+                )
+            summary = evaluate_local(
+                model=model,
+                processor=loaded.processor,
+                records=rows,
+                task_name=task_name,
+                output_dir=output_dir / "validation",
+                run_name=f"{run_name}_validation",
+                model_id=loaded.model_id,
+                max_new_tokens=int(config.get("max_new_tokens", 64)),
+                seed=seed,
+            )
+            validation_summaries[task_key] = summary
+            log_evaluation_summary(
+                summary,
+                artifact_name=f"dpo_validation_{task_key}.json",
+                metric_prefix=f"validation.{task_key}",
+            )
+
         metadata = {
             **result,
             "model_id": loaded.model_id,
@@ -159,6 +198,10 @@ def main() -> None:
             "quantization": loaded.quantization,
             "reference_policy": "initial selected SFT adapter (PEFT reference mode)",
             "preference_origin": "synthetic_from_expert_gold_label",
+            "validation": {
+                key: value["metrics"]
+                for key, value in validation_summaries.items()
+            },
             "excluded_ids_count": len(excluded_ids),
             "excluded_ids_sha256": __import__("hashlib").sha256(
                 "\n".join(sorted(excluded_ids)).encode("utf-8")
