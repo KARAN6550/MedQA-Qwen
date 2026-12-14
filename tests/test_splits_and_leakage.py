@@ -1,10 +1,4 @@
-"""Tests for deterministic sampling and leakage prevention.
-
-The current data utilities provide stratified sampling, SFT interleaving,
-and partition-leakage checks. They do not currently expose an official
-PubMedQA fold-construction function, so these tests cover implemented
-contracts without pretending that fold construction exists.
-"""
+"""Tests for deterministic sampling, official PubMedQA splits, and leakage prevention."""
 
 import pytest
 
@@ -12,6 +6,7 @@ from medqa_project.data.prepare import (
     interleave_sft_records,
     stratified_sample,
 )
+from medqa_project.data.pubmedqa import create_official_pubmedqa_splits
 from medqa_project.data.leakage import (
     DataLeakageError,
     assert_no_partition_overlap,
