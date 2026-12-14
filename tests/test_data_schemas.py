@@ -1,48 +1,23 @@
-
-"""Tests for MedQA and PubMedQA dataset schema normalization."""
+"""Tests for the actual MedQA and PubMedQA schema adapters."""
 
 import json
 
 import pytest
 
-from medqa_project.data.medqa import normalize_medqa_record
-from medqa_project.data.pubmedqa import normalize_pubmedqa_record
-
-
-def assert_canonical_record(record, expected_task, expected_source):
-    """Check the shared normalized record structure."""
-
-    required_fields = {
-        "example_id",
-        "source",
-        "task_name",
-        "messages",
-        "target",
-        "label",
-        "split",
-    }
-
-    assert required_fields.issubset(record.keys())
-    assert record["example_id"]
-    assert record["source"] == expected_source
-    assert record["task_name"] == expected_task
-    assert record["split"] == "train"
-
-    assert isinstance(record["messages"], list)
-    assert len(record["messages"]) >= 2
-
-    assert record["messages"][0]["role"] == "system"
-    assert record["messages"][1]["role"] == "user"
-
-    assert all(
-        isinstance(message.get("content"), str)
-        for message in record["messages"]
-    )
-
-    target = json.loads(record["target"])
-    assert isinstance(target, dict)
-
-    return target
+from medqa_project.data.medqa import (
+    MedQASchemaError,
+    normalize_medqa_row,
+)
+from medqa_project.data.pubmedqa import (
+    PubMedQASchemaError,
+    normalize_pubmedqa_row,
+)
+from medqa_project.data.prompts import (
+    build_medqa_messages,
+    build_pubmedqa_messages,
+    format_medqa_target,
+    format_pubmedqa_target,
+)
 
 
 def test_medqa_record_normalization():
@@ -58,25 +33,30 @@ def test_medqa_record_normalization():
         "answer_idx": "C",
     }
 
-    record = normalize_medqa_record(
-        raw_record,
-        split="train",
+    record = normalize_medqa_row(raw_record, split="train")
+
+    assert record["source"] == "medqa"
+    assert record["split"] == "train"
+    assert record["question"] == raw_record["question"]
+    assert record["options"] == raw_record["options"]
+    assert record["answer_label"] == "C"
+    assert record["answer_text"] == "Option three"
+    assert record["example_id"]
+
+    messages = build_medqa_messages(
+        question=record["question"],
+        options=record["options"],
     )
+    target = format_medqa_target(record["answer_label"])
 
-    target = assert_canonical_record(
-        record,
-        expected_task="medqa_mcq",
-        expected_source="medqa",
+    assert messages[0]["role"] == "system"
+    assert messages[1]["role"] == "user"
+    assert raw_record["question"] in messages[1]["content"]
+    assert all(
+        option in messages[1]["content"]
+        for option in raw_record["options"].values()
     )
-
-    assert record["label"] == "C"
-    assert target == {"answer": "C"}
-
-    user_content = record["messages"][1]["content"]
-
-    assert raw_record["question"] in user_content
-    assert "Option one" in user_content
-    assert "Option four" in user_content
+    assert json.loads(target) == {"answer": "C"}
 
 
 def test_pubmedqa_record_normalization():
@@ -91,25 +71,31 @@ def test_pubmedqa_record_normalization():
         "long_answer": "This is a reference conclusion that must not enter the prompt.",
     }
 
-    record = normalize_pubmedqa_record(
-        raw_record,
-        split="train",
+    record = normalize_pubmedqa_row(raw_record, split="train")
+
+    assert record["source"] == "pubmedqa_pqa_l"
+    assert record["split"] == "train"
+    assert record["pmid"] == "12345678"
+    assert record["question"] == raw_record["question"]
+    assert record["context"] == " ".join(raw_record["context"])
+    assert record["final_decision"] == "yes"
+    assert record["long_answer"] == raw_record["long_answer"]
+    assert record["example_id"] == "12345678"
+
+    messages = build_pubmedqa_messages(
+        question=record["question"],
+        context=record["context"],
     )
+    target = format_pubmedqa_target(record["final_decision"])
 
-    target = assert_canonical_record(
-        record,
-        expected_task="pubmedqa_evidence",
-        expected_source="pubmedqa",
-    )
-
-    assert record["label"] == "yes"
-    assert target == {"decision": "yes"}
-
-    user_content = record["messages"][1]["content"]
-
+    user_content = messages[1]["content"]
     assert raw_record["question"] in user_content
-    assert "The study included a control group." in user_content
+    assert all(
+        passage in user_content
+        for passage in raw_record["context"]
+    )
     assert raw_record["long_answer"] not in user_content
+    assert json.loads(target) == {"decision": "yes"}
 
 
 @pytest.mark.parametrize(
@@ -125,12 +111,12 @@ def test_medqa_rejects_invalid_answer_labels(invalid_label):
             "C": "Three",
             "D": "Four",
         },
-        "answer": "One",
+        "answer": "Not one of the options",
         "answer_idx": invalid_label,
     }
 
-    with pytest.raises((ValueError, KeyError, TypeError)):
-        normalize_medqa_record(raw_record, split="train")
+    with pytest.raises(MedQASchemaError):
+        normalize_medqa_row(raw_record, split="train")
 
 
 @pytest.mark.parametrize(
@@ -146,5 +132,5 @@ def test_pubmedqa_rejects_invalid_decisions(invalid_label):
         "long_answer": "Example conclusion.",
     }
 
-    with pytest.raises((ValueError, KeyError, TypeError)):
-        normalize_pubmedqa_record(raw_record, split="train")
+    with pytest.raises(PubMedQASchemaError):
+        normalize_pubmedqa_row(raw_record, split="train")
