@@ -2,6 +2,9 @@
 
 run_name: sft_rank8
 seed: 42
+train_data: data/processed/sft_train.jsonl
+eval_data: data/processed/sft_validation.jsonl
+output_dir: outputs/sft/sft_rank8
 
 # Training
 num_train_epochs: 1
