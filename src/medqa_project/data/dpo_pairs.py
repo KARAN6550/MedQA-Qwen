@@ -124,8 +124,8 @@ def build_dpo_pairs(
             context=context,
         )
 
-        # Store the user prompt. The shared system prompt and official
-        # chat template will be applied during model tokenization.
+        # Retain the actual conversation so the training layer can render
+        # the shared system and user messages with Qwen's official template.
         prompt = messages[1]["content"]
 
         # Choose one deterministic incorrect decision.
@@ -140,6 +140,7 @@ def build_dpo_pairs(
             "example_id": example_id,
             "pmid": record.get("pmid"),
             "prompt": prompt,
+            "messages": messages,
             "chosen": format_pubmedqa_target(gold_label),
             "rejected": format_pubmedqa_target(rejected_label),
             "gold_label": gold_label,
@@ -208,5 +209,21 @@ def validate_dpo_pairs(
 
         if not pair.get("prompt"):
             raise DPOPairsError("Prompt cannot be empty.")
+        messages = pair.get("messages")
+        if (
+            not isinstance(messages, list)
+            or len(messages) != 2
+            or messages[0].get("role") != "system"
+            or messages[1].get("role") != "user"
+        ):
+            raise DPOPairsError(
+                "DPO messages must contain the shared system prompt and "
+                "one user question/context message."
+            )
+        user_prompt = messages[1].get("content", "")
+        if not isinstance(user_prompt, str) or not user_prompt.strip():
+            raise DPOPairsError("DPO user message must be non-empty.")
+        if pair["prompt"] != user_prompt:
+            raise DPOPairsError("DPO prompt must match its user message.")
 
     return True
