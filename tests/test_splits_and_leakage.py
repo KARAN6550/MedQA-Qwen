@@ -235,3 +235,75 @@ def test_filter_pubmedqa_expansion_removes_existing_pqa_l_pmids():
     filtered = filter_pubmedqa_expansion(expansion, pqa_l)
 
     assert [record["example_id"] for record in filtered] == ["new_record"]
+
+
+
+def make_raw_pqa_l_records(count=1000):
+    """Create insertion-ordered synthetic PQA-L source records."""
+    labels = ("yes", "no", "maybe")
+    return {
+        str(100000 + index): {
+            "question": f"Does synthetic PubMedQA study {index} support the outcome?",
+            "context": [f"Abstract context for study {index}."],
+            "long_answer": f"Reference conclusion for study {index}.",
+            "final_decision": labels[index % len(labels)],
+        }
+        for index in range(count)
+    }
+
+
+def test_official_pubmedqa_fold_has_expected_partition_sizes():
+    splits = create_official_pubmedqa_splits(
+        make_raw_pqa_l_records(),
+        fold=0,
+        seed=0,
+    )
+
+    assert len(splits["train"]) == 450
+    assert len(splits["dev"]) == 50
+    assert len(splits["test"]) == 500
+
+
+def test_official_pubmedqa_fold_is_deterministic():
+    records = make_raw_pqa_l_records()
+
+    first = create_official_pubmedqa_splits(records, fold=0, seed=0)
+    second = create_official_pubmedqa_splits(records, fold=0, seed=0)
+
+    for partition in ("train", "dev", "test"):
+        assert [row["example_id"] for row in first[partition]] == [
+            row["example_id"] for row in second[partition]
+        ]
+
+
+def test_official_pubmedqa_partitions_are_disjoint_and_complete():
+    splits = create_official_pubmedqa_splits(
+        make_raw_pqa_l_records(),
+        fold=0,
+        seed=0,
+    )
+
+    ids = {
+        partition: {row["example_id"] for row in rows}
+        for partition, rows in splits.items()
+    }
+
+    assert ids["train"].isdisjoint(ids["dev"])
+    assert ids["train"].isdisjoint(ids["test"])
+    assert ids["dev"].isdisjoint(ids["test"])
+    assert len(ids["train"] | ids["dev"] | ids["test"]) == 1000
+
+
+def test_official_pubmedqa_partitions_have_all_three_labels():
+    splits = create_official_pubmedqa_splits(
+        make_raw_pqa_l_records(),
+        fold=0,
+        seed=0,
+    )
+
+    for rows in splits.values():
+        distribution = {
+            label: sum(row["final_decision"] == label for row in rows)
+            for label in ("yes", "no", "maybe")
+        }
+        assert all(distribution[label] > 0 for label in distribution)
