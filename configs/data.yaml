@@ -1,20 +1,27 @@
 # Reproducibility
 seed: 42
 
-# MedQA configuration
+# MedQA: official English USMLE question splits only
 medqa:
   dataset_id: awinml/medqa
   config: questions
+  expected_train_records: 10178
+  expected_validation_records: 1272
+  expected_test_records: 1273
   train_samples: 2000
   validation_samples: 300
   test_samples: 500
-  stratify_by: answer_idx
+  stratify_by: answer_label
 
-# PubMedQA configuration
+# PubMedQA: official PQA-L source and fold procedure
 pubmedqa:
   source: official_github
   source_repo: https://github.com/pubmedqa/pubmedqa
+  source_file: data/ori_pqal.json
+  expected_records: 1000
   official_fold: 0
+  official_seed: 0
+  n_folds: 10
   sft_samples: 200
   dpo_pairs: 250
   dev_samples: use_all_official_fold_dev
