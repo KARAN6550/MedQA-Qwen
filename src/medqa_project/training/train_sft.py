@@ -147,6 +147,7 @@ def train_sft(
         processor=processor,
         output_dir=output_dir / "adapter",
         config=config,
+        overwrite=resume_from_checkpoint is not None,
         metadata={
             "run_name": config.get("run_name", "sft_experiment"),
             "training_metrics": training_result.metrics,
