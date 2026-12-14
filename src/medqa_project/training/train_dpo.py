@@ -290,7 +290,6 @@ def _build_dpo_config(
         ),
         seed=config.get("seed", 42),
         data_seed=config.get("seed", 42),
-        use_cache=False,
         precompute_ref_log_probs=True,
     )
 
@@ -414,6 +413,11 @@ def smoke_test_dpo(
 
         if active_adapter in model.peft_config:
             model.set_adapter(active_adapter)
+        # DPOTrainer adds a frozen "ref" adapter to PEFT models when
+        # ref_model=None. Remove it after smoke so the real trainer can
+        # create a clean reference copy from the restored SFT adapter.
+        if "ref" in model.peft_config:
+            model.delete_adapter("ref")
 
 
 def train_dpo(
@@ -496,7 +500,7 @@ def train_dpo(
     print(f"Preference pairs: {len(train_dataset)}")
     print(f"Prompt truncations: {dataset_stats['truncated_prompts']}")
     print(f"Trainable adapter tensors: {len(trainable)}")
-    print("Reference policy: selected SFT adapter disabled")
+    print("Reference policy: frozen copy of the selected SFT adapter")
     print("Reference log probabilities: precomputed")
 
     if torch.cuda.is_available():
@@ -520,6 +524,11 @@ def train_dpo(
 
     dpo_log_history = trainer.state.log_history
 
+    # Keep the trained policy adapter only in the final inference artifact.
+    if "ref" in model.peft_config:
+        model.set_adapter("default")
+        model.delete_adapter("ref")
+
     checkpoint_path = save_adapter_checkpoint(
         model=trainer.model,
         processor=processor,
@@ -535,7 +544,7 @@ def train_dpo(
             "smoke_test": smoke_result,
             "elapsed_seconds": elapsed_seconds,
             "peak_vram_gb": peak_vram_gb,
-            "reference_policy": "sft_adapter_disabled",
+            "reference_policy": "frozen_copy_of_selected_sft_adapter",
         },
     )
 
