@@ -33,6 +33,14 @@ openai:
   max_openai_usd: 3.0
   max_output_tokens: 64
   openai_smoke_examples: 10
-  reasoning_effort: low
+  reasoning_efforts:
+    - low
+    - high
+  shared_subset_per_task: 30
+  shared_budget_per_run_fraction: 0.25
   budget_safety_multiplier: 1.5
   max_retries: 3
+
+  input_price_per_million_usd: 8.0
+  output_price_per_million_usd: 40.0
+  pricing_snapshot_date: '2026-12-14'
