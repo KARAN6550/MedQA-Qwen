@@ -53,7 +53,7 @@ def test_stratified_sample_has_requested_size_and_label_proportions():
 
     selected = stratified_sample(
         records,
-        sample_size= 30,
+        sample_size=30,
         label_field="label",
         seed=42,
     )
@@ -71,13 +71,13 @@ def test_stratified_sample_is_deterministic_for_same_seed():
 
     first = stratified_sample(
         records,
-        sample_size= 30,
+        sample_size=30,
         label_field="label",
         seed=19,
     )
     second = stratified_sample(
         records,
-        sample_size= 30,
+        sample_size=30,
         label_field="label",
         seed=19,
     )
