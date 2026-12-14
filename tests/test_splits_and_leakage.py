@@ -3,10 +3,10 @@
 import pytest
 
 from medqa_project.data.prepare import (
+    create_official_pubmedqa_splits,
     interleave_sft_records,
     stratified_sample,
 )
-from medqa_project.data.pubmedqa import create_official_pubmedqa_splits
 from medqa_project.data.leakage import (
     DataLeakageError,
     assert_no_partition_overlap,
