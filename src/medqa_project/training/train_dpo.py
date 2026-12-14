@@ -62,6 +62,17 @@ def _validate_preference_record(record):
 
     if not isinstance(record["prompt"], str) or not record["prompt"].strip():
         raise ValueError("DPO prompt must be a non-empty string.")
+    messages = record.get("messages")
+    if (
+        not isinstance(messages, list)
+        or len(messages) != 2
+        or messages[0].get("role") != "system"
+        or messages[1].get("role") != "user"
+        or messages[1].get("content") != record["prompt"]
+    ):
+        raise ValueError(
+            "DPO preference pair must retain the canonical system/user messages."
+        )
 
     gold = str(record["gold_label"]).lower()
     negative = str(record["negative_label"]).lower()
@@ -128,7 +139,23 @@ def prepare_dpo_dataset(
 
         seen_ids.add(example_id)
 
-        prompt = record["prompt"]
+        # Render the exact same system/user prompt used by baseline and SFT
+        # with Qwen's configured processor chat template.
+        try:
+            prompt = processor.apply_chat_template(
+                record["messages"],
+                tokenize=False,
+                add_generation_prompt=True,
+            )
+        except Exception as exc:
+            raise RuntimeError(
+                "Could not render DPO messages with the Qwen chat template."
+            ) from exc
+
+        if not isinstance(prompt, str) or not prompt.strip():
+            raise ValueError(
+                f"Rendered DPO prompt for {example_id} is empty."
+            )
         chosen = record["chosen"]
         rejected = record["rejected"]
 
@@ -138,7 +165,11 @@ def prepare_dpo_dataset(
         )
 
         if len(prompt_ids) > max_prompt_length:
-            prompt_ids = prompt_ids[:max_prompt_length]
+            # Keep the opening instructions/question and the final
+            # assistant-generation boundary token sequence.
+            tail_tokens = min(16, max_prompt_length // 8)
+            head_tokens = max_prompt_length - tail_tokens
+            prompt_ids = prompt_ids[:head_tokens] + prompt_ids[-tail_tokens:]
             prompt = tokenizer.decode(
                 prompt_ids,
                 skip_special_tokens=False,
