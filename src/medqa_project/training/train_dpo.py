@@ -431,9 +431,10 @@ def train_dpo(
     """
     Continue training the validation-selected SFT adapter with DPO.
 
-    The reference policy is the same base model with its SFT adapter
-    disabled. Reference log probabilities are precomputed to avoid
-    retaining a second full reference model during training.
+    With a PEFT policy and ref_model=None, TRL creates a frozen reference
+    adapter copied from the active selected SFT adapter. This avoids
+    loading a second full base model. Reference log probabilities are
+    precomputed according to the configured TRL DPOConfig.
     """
 
     if not preference_records:
