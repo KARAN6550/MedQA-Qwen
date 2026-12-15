@@ -5,11 +5,8 @@ from __future__ import annotations
 import argparse
 import json
 import logging
-import os
 from pathlib import Path
 
-# Use the tested PyTorch fallback kernels for Qwen3.5 on the Colab T4.
-os.environ["USE_HUB_KERNELS"] = "0"
 
 from medqa_project.config import load_config
 from medqa_project.data.prepare import read_jsonl

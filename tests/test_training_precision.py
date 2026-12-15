@@ -77,3 +77,4 @@ def test_model_quantization_compute_remains_fp16():
     )
     assert model_config["load_in_4bit"] is True
     assert model_config["compute_dtype"] == "float16"
+    assert "fp16" not in model_config  # Trainer AMP belongs to SFT/DPO configs.

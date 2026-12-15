@@ -14,7 +14,6 @@ bnb_4bit_use_double_quant: true
 # Precision
 # Bitsandbytes 4-bit compute dtype; separate from Trainer AMP in SFT/DPO configs.
 compute_dtype: float16
-fp16: true
 bf16: false
 
 # Training settings
