@@ -13,6 +13,7 @@ from typing import Any
 from .download import clone_git_repository, load_huggingface_dataset
 from .dpo_pairs import build_dpo_pairs
 from .leakage import (
+    normalized_question_hash,
     validate_medqa_splits,
     validate_pubmedqa_splits,
     validate_test_isolation,
@@ -176,6 +177,105 @@ def create_official_pubmedqa_splits(
         "dev": list(dev_partition.values()),
         "test": list(test_partition.values()),
     }
+
+
+def deduplicate_medqa_training_records(
+    records: Sequence[Mapping[str, Any]],
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Remove duplicate MedQA question stems without choosing among conflicts.
+
+    Exact repeated variants are collapsed to their first occurrence. If the
+    same normalized question has different answer options or targets, every
+    variant in that group is excluded because the source provides no safe,
+    deterministic basis for selecting one.
+    """
+    grouped: dict[str, list[tuple[int, Mapping[str, Any]]]] = defaultdict(list)
+
+    for index, record in enumerate(records):
+        question_hash = normalized_question_hash(record["question"])
+        grouped[question_hash].append((index, record))
+
+    retained_indices: set[int] = set()
+    identical_groups_collapsed = 0
+    identical_rows_removed = 0
+    conflicting_groups = []
+
+    for question_hash, group in grouped.items():
+        if len(group) == 1:
+            retained_indices.add(group[0][0])
+            continue
+
+        signatures = {
+            json.dumps(
+                {
+                    "options": record.get("options"),
+                    "answer_label": record.get("answer_label"),
+                    "answer_text": record.get("answer_text"),
+                },
+                sort_keys=True,
+                ensure_ascii=False,
+                separators=(",", ":"),
+            )
+            for _, record in group
+        }
+
+        if len(signatures) == 1:
+            retained_indices.add(group[0][0])
+            identical_groups_collapsed += 1
+            identical_rows_removed += len(group) - 1
+            continue
+
+        conflicting_groups.append(
+            {
+                "question_hash": question_hash,
+                "source_indices": [index for index, _ in group],
+                "example_ids": [
+                    str(record.get("example_id"))
+                    for _, record in group
+                ],
+                "answer_labels": sorted(
+                    {str(record.get("answer_label")) for _, record in group}
+                ),
+                "option_variants": len(
+                    {
+                        json.dumps(
+                            record.get("options"),
+                            sort_keys=True,
+                            ensure_ascii=False,
+                        )
+                        for _, record in group
+                    }
+                ),
+            }
+        )
+
+    retained = [
+        dict(record)
+        for index, record in enumerate(records)
+        if index in retained_indices
+    ]
+    conflicting_rows_removed = sum(
+        len(group["source_indices"]) for group in conflicting_groups
+    )
+
+    audit = {
+        "policy": (
+            "Collapse exact duplicate question/option/target rows to the first "
+            "occurrence; exclude every row in a question group with conflicting "
+            "options or targets."
+        ),
+        "input_records": len(records),
+        "retained_records": len(retained),
+        "duplicate_question_groups": sum(
+            len(group) > 1 for group in grouped.values()
+        ),
+        "identical_duplicate_groups_collapsed": identical_groups_collapsed,
+        "identical_duplicate_rows_removed": identical_rows_removed,
+        "conflicting_question_groups_excluded": len(conflicting_groups),
+        "conflicting_records_excluded": conflicting_rows_removed,
+        "conflicting_groups": conflicting_groups,
+    }
+    return retained, audit
 
 
 def stratified_sample(
@@ -421,6 +521,7 @@ def _write_quality_report(
     pubmedqa_distributions: Mapping[str, Mapping[str, int]],
     leakage_checks: Mapping[str, bool],
     source_revisions: Mapping[str, Any],
+    medqa_duplicate_resolution: Mapping[str, Any],
 ) -> None:
     """Write a compact data provenance and quality report."""
     lines = [
@@ -443,6 +544,39 @@ def _write_quality_report(
     ]
     for name, count in counts.items():
         lines.append(f"| {name} | {count} |")
+
+    lines.extend(
+        [
+            "",
+            "## MedQA training duplicate-question handling",
+            "",
+            f"- Policy: {medqa_duplicate_resolution.get('policy')}",
+            (
+                "- Input/retained training rows: "
+                f"{medqa_duplicate_resolution.get('input_records')} / "
+                f"{medqa_duplicate_resolution.get('retained_records')}"
+            ),
+            (
+                "- Exact duplicate rows collapsed: "
+                f"{medqa_duplicate_resolution.get('identical_duplicate_rows_removed')}"
+            ),
+            (
+                "- Conflicting question groups excluded: "
+                f"{medqa_duplicate_resolution.get('conflicting_question_groups_excluded')}"
+            ),
+            (
+                "- Conflicting records excluded: "
+                f"{medqa_duplicate_resolution.get('conflicting_records_excluded')}"
+            ),
+        ]
+    )
+    for group in medqa_duplicate_resolution.get("conflicting_groups", []):
+        lines.append(
+            "- Excluded conflicting group: "
+            f"question_hash={group['question_hash']}, "
+            f"source_indices={group['source_indices']}, "
+            f"example_ids={group['example_ids']}"
+        )
 
     lines.extend(["", "## MedQA label distributions", ""])
     for name, distribution in medqa_distributions.items():
@@ -535,9 +669,11 @@ def prepare_datasets(
     }
     medqa_normalized: dict[str, list[dict[str, Any]]] = {}
     medqa_fingerprints: dict[str, str | None] = {}
+    medqa_source_split_counts: dict[str, int] = {}
 
     for split_name in required_splits:
         source_split = medqa_dataset[split_name]
+        medqa_source_split_counts[split_name] = len(source_split)
         expected_count = medqa_expected_counts[split_name]
         if expected_count is not None and len(source_split) != int(expected_count):
             raise DataPreparationError(
@@ -554,6 +690,14 @@ def prepare_datasets(
             source_split,
             "_fingerprint",
             None,
+        )
+
+    medqa_normalized["train"], medqa_duplicate_resolution = (
+        deduplicate_medqa_training_records(medqa_normalized["train"])
+    )
+    if not medqa_normalized["train"]:
+        raise DataPreparationError(
+            "No MedQA training records remain after duplicate-question resolution."
         )
 
     validate_medqa_splits(
@@ -865,6 +1009,7 @@ def prepare_datasets(
             "validation_samples": len(medqa_validation_sample),
             "test_samples": len(medqa_test_sample),
             "stratify_by": "answer_label",
+            "duplicate_resolution": medqa_duplicate_resolution,
         },
         "pubmedqa": {
             "official_fold": official_fold,
@@ -884,10 +1029,12 @@ def prepare_datasets(
         "counts": counts,
         "sampling_metadata": sampling_metadata,
         "medqa": {
-            "source_split_counts": {
+            "source_split_counts": medqa_source_split_counts,
+            "post_deduplication_split_counts": {
                 name: len(medqa_normalized[name])
                 for name in required_splits
             },
+            "training_duplicate_resolution": medqa_duplicate_resolution,
             "sample_ids": {
                 "train": [row["example_id"] for row in medqa_train_sample],
                 "ablation_train": [
@@ -930,6 +1077,7 @@ def prepare_datasets(
         pubmedqa_distributions=pubmedqa_distributions,
         leakage_checks=leakage_checks,
         source_revisions=source_revisions,
+        medqa_duplicate_resolution=medqa_duplicate_resolution,
     )
 
     return {

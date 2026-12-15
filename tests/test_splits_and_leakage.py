@@ -14,6 +14,7 @@ from medqa_project.data.leakage import (
 )
 from medqa_project.data.prepare import (
     create_official_pubmedqa_splits,
+    deduplicate_medqa_training_records,
     interleave_sft_records,
     stratified_sample,
 )
@@ -41,6 +42,80 @@ def make_pubmedqa_record(index, label="yes"):
         "context": f"Abstract context for study {index}.",
         "final_decision": label,
     }
+
+
+def test_medqa_dedup_collapses_identical_question_option_target_rows():
+    first = {
+        "example_id": "same_1",
+        "question": "Same question?",
+        "options": {"A": "One", "B": "Two", "C": "Three", "D": "Four"},
+        "answer_label": "A",
+        "answer_text": "One",
+    }
+    duplicate = dict(first)
+    duplicate["example_id"] = "same_2"
+    unique = {
+        "example_id": "unique",
+        "question": "Different question?",
+        "options": {"A": "One", "B": "Two", "C": "Three", "D": "Four"},
+        "answer_label": "B",
+        "answer_text": "Two",
+    }
+
+    retained, audit = deduplicate_medqa_training_records(
+        [first, duplicate, unique]
+    )
+
+    assert [record["example_id"] for record in retained] == ["same_1", "unique"]
+    assert audit["identical_duplicate_groups_collapsed"] == 1
+    assert audit["identical_duplicate_rows_removed"] == 1
+    assert audit["conflicting_records_excluded"] == 0
+
+
+def test_medqa_dedup_excludes_all_conflicting_question_variants():
+    first = {
+        "example_id": "variant_1",
+        "question": "Same clinical question?",
+        "options": {
+            "A": "Pulmonary valve",
+            "B": "Cardiac septum",
+            "C": "Coronary artery",
+            "D": "Cardiac conduction system",
+        },
+        "answer_label": "D",
+        "answer_text": "Cardiac conduction system",
+    }
+    second = {
+        "example_id": "variant_2",
+        "question": "  SAME CLINICAL QUESTION?  ",
+        "options": {
+            "A": "Pulmonary valve",
+            "B": "Cardiac septum",
+            "C": "Cardiac conduction system",
+            "D": "Temporal artery",
+        },
+        "answer_label": "A",
+        "answer_text": "Pulmonary valve",
+    }
+    unique = {
+        "example_id": "unique",
+        "question": "A separate clinical question?",
+        "options": {"A": "One", "B": "Two", "C": "Three", "D": "Four"},
+        "answer_label": "C",
+        "answer_text": "Three",
+    }
+
+    retained, audit = deduplicate_medqa_training_records(
+        [first, second, unique]
+    )
+
+    assert [record["example_id"] for record in retained] == ["unique"]
+    assert audit["conflicting_question_groups_excluded"] == 1
+    assert audit["conflicting_records_excluded"] == 2
+    assert audit["conflicting_groups"][0]["example_ids"] == [
+        "variant_1",
+        "variant_2",
+    ]
 
 
 def test_stratified_sample_has_requested_size_and_label_proportions():
