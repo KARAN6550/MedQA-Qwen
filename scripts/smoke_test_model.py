@@ -9,6 +9,8 @@ from pathlib import Path
 
 from medqa_project.config import load_config
 from medqa_project.data.prepare import read_jsonl
+from medqa_project.evaluation.generate import generate_one
+from medqa_project.evaluation.parse import parse_generation
 from medqa_project.model.load import load_qwen35
 from medqa_project.model.peft import prepare_lora_model
 from medqa_project.reproducibility import set_seed
@@ -63,12 +65,39 @@ def main() -> None:
         config={**lora_config, "seed": args.seed},
         output_dir=output_dir,
     )
+
+    # Verify that the loaded model can generate a task-valid JSON response.
+    # This is a format smoke test only; prediction accuracy is not assessed.
+    generation = generate_one(
+        model=model,
+        processor=loaded.processor,
+        messages=sample["messages"],
+        max_new_tokens=64,
+    )
+    parsed_generation = parse_generation(
+        raw_generation=generation["raw_generation"],
+        task_name=sample["task_name"],
+    )
+    if not parsed_generation["is_valid"]:
+        raise RuntimeError(
+            "Qwen generation smoke test did not produce a valid task JSON "
+            f"response: {parsed_generation['parse_error']}; "
+            f"raw={generation['raw_generation']!r}"
+        )
+
     summary = {
         "model_id": loaded.model_id,
         "model_revision": loaded.model_revision,
         "quantization": loaded.quantization,
         "target_report": target_report.to_dict(),
         "smoke_test": result,
+        "generation_smoke_test": {
+            "is_valid": parsed_generation["is_valid"],
+            "prediction": parsed_generation["prediction"],
+            "raw_generation": generation["raw_generation"],
+            "generation_config": generation["generation_config"],
+            "prompt_hash": generation["prompt_hash"],
+        },
     }
     output_dir.mkdir(parents=True, exist_ok=True)
     path = output_dir / "model_smoke_test.json"
