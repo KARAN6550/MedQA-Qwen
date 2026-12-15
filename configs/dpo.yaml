@@ -22,5 +22,5 @@ max_prompt_length: 768
 max_completion_length: 64
 
 # Precision
-fp16: true
+fp16: false  # Trainer AMP disabled; Qwen3.5 Gated DeltaNet had NaN gradients with AMP.
 bf16: false

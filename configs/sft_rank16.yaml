@@ -21,5 +21,5 @@ lora_dropout: 0.05
 # Memory optimization
 packing: false
 gradient_checkpointing: true
-fp16: true
+fp16: false  # Trainer AMP disabled; Qwen3.5 Gated DeltaNet had NaN gradients with AMP.
 bf16: false

@@ -10,6 +10,8 @@ from peft import (
     prepare_model_for_kbit_training,
 )
 
+from medqa_project.training.precision import trainer_fp16_enabled
+
 from .inspect_modules import (
     LoRATargetInspectionError,
     LoRATargetReport,
@@ -47,10 +49,10 @@ def validate_lora_config(config: Mapping[str, Any]) -> None:
             "lora_dropout must be between 0 and 1."
         )
 
-    if config.get("fp16", True) is not True:
-        raise AdapterConfigurationError(
-            "FP16 must be enabled for the initial T4 experiment."
-        )
+    try:
+        trainer_fp16_enabled(config)
+    except ValueError as exc:
+        raise AdapterConfigurationError(str(exc)) from exc
 
     if config.get("bf16", False):
         raise AdapterConfigurationError(

@@ -11,6 +11,7 @@ from trl import SFTConfig, SFTTrainer
 from trl.chat_template_utils import get_training_chat_template
 
 from medqa_project.training.checkpointing import save_adapter_checkpoint
+from medqa_project.training.precision import trainer_fp16_enabled
 
 
 def prepare_sft_dataset(records):
@@ -87,7 +88,7 @@ def train_sft(
             "gradient_accumulation_steps", 8
         ),
         max_length=config.get("max_sequence_length", 1024),
-        fp16=True,
+        fp16=trainer_fp16_enabled(config),
         bf16=False,
         gradient_checkpointing=config.get(
             "gradient_checkpointing", True
@@ -283,7 +284,7 @@ def smoke_test_sft(
         per_device_train_batch_size=1,
         gradient_accumulation_steps=1,
         max_length=int(config.get("max_sequence_length", 1024)),
-        fp16=True,
+        fp16=trainer_fp16_enabled(config),
         bf16=False,
         gradient_checkpointing=bool(
             config.get("gradient_checkpointing", True)

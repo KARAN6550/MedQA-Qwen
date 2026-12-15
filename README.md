@@ -14,7 +14,10 @@ medical and biomedical QA benchmarks.
 - Model: Qwen/Qwen3.5-2B
 - Fine-tuning: 4-bit QLoRA
 - Target hardware: Google Colab NVIDIA T4
-- Precision: FP16
+- Base-model and 4-bit bitsandbytes compute: FP16 (NF4 QLoRA)
+- Trainer mixed-precision AMP: disabled (`fp16: false`); enabling it produced non-finite gradients in the Qwen3.5 Gated DeltaNet backward pass on the tested T4 setup
+- Gradient checkpointing: enabled for the tested SFT configuration
+- Qwen3.5 Hub kernels: disabled in Colab training entry points (`USE_HUB_KERNELS=0`), using PyTorch fallback implementations
 
 ## Datasets
 

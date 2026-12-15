@@ -76,7 +76,6 @@ def load_qwen35(
             "attn_implementation", "sdpa"
         ),
         "dtype": torch.float16,
-        "use_cache": not training,
     }
 
     if revision:
@@ -122,7 +121,8 @@ def load_qwen35(
             "Stop and inspect available VRAM before changing settings."
         ) from None
 
-    model.config.use_cache = not training
+    # Qwen3.5 reads cache behavior from its nested text configuration.
+    model.config.text_config.use_cache = not training
 
     resolved_revision = getattr(
         model.config,

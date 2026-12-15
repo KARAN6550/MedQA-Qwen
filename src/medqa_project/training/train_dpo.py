@@ -13,6 +13,7 @@ from peft import PeftModel
 from trl import DPOConfig, DPOTrainer
 
 from medqa_project.training.checkpointing import save_adapter_checkpoint
+from medqa_project.training.precision import trainer_fp16_enabled
 
 VALID_LABELS = {"yes", "no", "maybe"}
 PREFERENCE_ORIGIN = "synthetic_from_expert_gold_label"
@@ -269,7 +270,7 @@ def _build_dpo_config(
         max_steps=1 if smoke_test else -1,
         max_length=max_prompt_length + max_completion_length,
         truncation_mode="keep_start",
-        fp16=True,
+        fp16=trainer_fp16_enabled(config),
         bf16=False,
         gradient_checkpointing=config.get("gradient_checkpointing", True),
         optim="adamw_torch",
