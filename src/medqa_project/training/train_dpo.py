@@ -1,11 +1,11 @@
 
 """Direct Preference Optimization pipeline for Qwen3.5-2B."""
 
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import perf_counter
 from typing import Any
-import json
 
 import torch
 from datasets import Dataset
@@ -13,7 +13,6 @@ from peft import PeftModel
 from trl import DPOConfig, DPOTrainer
 
 from medqa_project.training.checkpointing import save_adapter_checkpoint
-
 
 VALID_LABELS = {"yes", "no", "maybe"}
 PREFERENCE_ORIGIN = "synthetic_from_expert_gold_label"

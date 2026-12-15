@@ -26,7 +26,6 @@ from medqa_project.tracking.mlflow_utils import (
 )
 from medqa_project.training.train_sft import smoke_test_sft, train_sft
 
-
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 TASKS = {
     "medqa": ("medqa_mcq", "medqa_validation.jsonl"),

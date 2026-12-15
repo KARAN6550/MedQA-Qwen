@@ -1,15 +1,14 @@
 
 """Runtime hardware and software diagnostics for reproducible experiments."""
 
-from datetime import datetime, timezone
-from importlib.metadata import PackageNotFoundError, version
-from pathlib import Path
-from typing import Any
 import json
 import platform
 import subprocess
 import sys
-
+from datetime import datetime, timezone
+from importlib.metadata import PackageNotFoundError, version
+from pathlib import Path
+from typing import Any
 
 TRACKED_PACKAGES = {
     "torch": "torch",

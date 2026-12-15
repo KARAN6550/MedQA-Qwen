@@ -4,7 +4,6 @@
 import json
 from typing import Any
 
-
 TASK_SCHEMAS = {
     "medqa_mcq": {
         "field": "answer",

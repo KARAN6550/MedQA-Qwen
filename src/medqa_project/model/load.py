@@ -5,7 +5,6 @@ from typing import Any
 
 import torch
 
-
 DEFAULT_MODEL_ID = "Qwen/Qwen3.5-2B"
 
 

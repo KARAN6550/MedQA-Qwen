@@ -8,15 +8,15 @@ from medqa_project.data.medqa import (
     MedQASchemaError,
     normalize_medqa_row,
 )
-from medqa_project.data.pubmedqa import (
-    PubMedQASchemaError,
-    normalize_pubmedqa_row,
-)
 from medqa_project.data.prompts import (
     build_medqa_messages,
     build_pubmedqa_messages,
     format_medqa_target,
     format_pubmedqa_target,
+)
+from medqa_project.data.pubmedqa import (
+    PubMedQASchemaError,
+    normalize_pubmedqa_row,
 )
 
 

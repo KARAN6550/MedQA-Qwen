@@ -2,9 +2,8 @@
 """CPU-friendly test for saving and reloading a PEFT LoRA adapter."""
 
 import torch
-from torch import nn
-
 from peft import LoraConfig, PeftModel, get_peft_model
+from torch import nn
 
 
 class TinyTextModel(nn.Module):

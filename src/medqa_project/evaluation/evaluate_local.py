@@ -1,19 +1,18 @@
 
 """End-to-end local evaluation for MedQA and PubMedQA."""
 
+import json
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
-import json
-import re
 
 from medqa_project.evaluation.generate import generate_records
-from medqa_project.evaluation.parse import parse_prediction_records
 from medqa_project.evaluation.metrics import (
     bootstrap_accuracy_ci,
     compute_classification_metrics,
 )
-
+from medqa_project.evaluation.parse import parse_prediction_records
 
 SUPPORTED_TASKS = {
     "medqa_mcq",

@@ -12,7 +12,6 @@ from time import perf_counter
 from typing import Any
 
 from openai import (
-    OpenAI,
     APIConnectionError,
     APIStatusError,
     APITimeoutError,
@@ -20,16 +19,16 @@ from openai import (
     BadRequestError,
     InternalServerError,
     NotFoundError,
+    OpenAI,
     PermissionDeniedError,
     RateLimitError,
 )
 
-from medqa_project.evaluation.parse import parse_prediction_records
 from medqa_project.evaluation.metrics import (
     bootstrap_accuracy_ci,
     compute_classification_metrics,
 )
-
+from medqa_project.evaluation.parse import parse_prediction_records
 
 DEFAULT_MODEL_ID = "gpt-6.3-astra"
 
@@ -293,7 +292,7 @@ def _request_with_retry(
             APITimeoutError,
             APIConnectionError,
             InternalServerError,
-        ) as exc:
+        ):
             if attempt >= max_retries:
                 raise
 
@@ -438,7 +437,7 @@ def evaluate_openai(
 
     if client is None:
         if not os.getenv("OPENAI_API_KEY"):
-            raise EnvironmentError(
+            raise OSError(
                 "OPENAI_API_KEY is not set."
             )
 

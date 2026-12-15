@@ -2,11 +2,6 @@
 
 import pytest
 
-from medqa_project.data.prepare import (
-    create_official_pubmedqa_splits,
-    interleave_sft_records,
-    stratified_sample,
-)
 from medqa_project.data.leakage import (
     DataLeakageError,
     assert_no_partition_overlap,
@@ -16,6 +11,11 @@ from medqa_project.data.leakage import (
     validate_medqa_splits,
     validate_pubmedqa_splits,
     validate_test_isolation,
+)
+from medqa_project.data.prepare import (
+    create_official_pubmedqa_splits,
+    interleave_sft_records,
+    stratified_sample,
 )
 
 

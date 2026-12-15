@@ -6,7 +6,6 @@ import argparse
 import json
 import logging
 from pathlib import Path
-from typing import Any
 
 from medqa_project.config import load_config
 from medqa_project.data.prepare import read_jsonl
@@ -18,14 +17,13 @@ from medqa_project.tracking.mlflow_utils import (
     log_config_artifact,
     log_dict_artifact,
     log_evaluation_summary,
+    log_git_metadata,
     log_metric_history,
     log_params,
-    log_git_metadata,
     start_mlflow_run,
 )
 from medqa_project.training.checkpointing import load_adapter_checkpoint
 from medqa_project.training.train_dpo import train_dpo
-
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 logger = logging.getLogger(__name__)

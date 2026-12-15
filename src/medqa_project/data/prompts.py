@@ -4,7 +4,6 @@ import json
 from collections.abc import Mapping
 from typing import Any
 
-
 SYSTEM_PROMPT = (
     "You are answering medical and biomedical questions for a research "
     "benchmark. This is not a clinical consultation. Do not provide "

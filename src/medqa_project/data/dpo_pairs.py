@@ -1,6 +1,5 @@
 """Deterministic DPO preference-pair construction for PubMedQA."""
 
-import json
 import random
 from collections.abc import Iterable, Mapping
 from typing import Any

@@ -1,7 +1,7 @@
 """Tests for model-based Qwen3.5 LoRA target-module discovery."""
 
-import torch.nn as nn
 import pytest
+import torch.nn as nn
 
 from medqa_project.model.inspect_modules import (
     CANDIDATE_TARGET_MODULES,

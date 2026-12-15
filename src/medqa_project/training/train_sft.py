@@ -1,15 +1,16 @@
 
 """Supervised fine-tuning pipeline for Qwen3.5-2B."""
 
+import json
 from pathlib import Path
 from typing import Any
-import json
+
 import torch
 from datasets import Dataset
 from trl import SFTConfig, SFTTrainer
+from trl.chat_template_utils import get_training_chat_template
 
 from medqa_project.training.checkpointing import save_adapter_checkpoint
-from trl.chat_template_utils import get_training_chat_template
 
 
 def prepare_sft_dataset(records):
@@ -249,8 +250,6 @@ def smoke_test_sft(
 ) -> dict[str, Any]:
     """Run one optimizer step and verify that a saved adapter reloads."""
     from tempfile import TemporaryDirectory
-
-    from peft import PeftModel
 
     from medqa_project.model.peft import count_trainable_parameters
 

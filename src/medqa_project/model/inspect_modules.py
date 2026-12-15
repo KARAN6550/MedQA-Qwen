@@ -3,7 +3,6 @@
 from dataclasses import asdict, dataclass
 from typing import Any
 
-
 CANDIDATE_TARGET_MODULES = [
     # Standard attention
     "q_proj",

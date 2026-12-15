@@ -2,10 +2,8 @@
 
 import hashlib
 import json
-import re
 from collections.abc import Mapping
 from typing import Any
-
 
 VALID_LABELS = {"A", "B", "C", "D"}
 OPTION_KEYS = ("A", "B", "C", "D")

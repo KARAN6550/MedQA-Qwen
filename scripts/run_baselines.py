@@ -16,7 +16,6 @@ from medqa_project.data.prepare import read_jsonl
 from medqa_project.evaluation.evaluate_local import evaluate_local
 from medqa_project.evaluation.evaluate_openai import evaluate_openai
 from medqa_project.model.load import load_qwen35
-from medqa_project.reproducibility import set_seed
 from medqa_project.tracking.mlflow_utils import (
     configure_tracking,
     log_config_artifact,
@@ -25,7 +24,6 @@ from medqa_project.tracking.mlflow_utils import (
     log_params,
     start_mlflow_run,
 )
-
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 TASKS = {

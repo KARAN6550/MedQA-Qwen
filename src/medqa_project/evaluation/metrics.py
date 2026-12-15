@@ -12,7 +12,6 @@ from sklearn.metrics import (
     f1_score,
 )
 
-
 TASK_LABELS = {
     "medqa_mcq": ["A", "B", "C", "D"],
     "pubmedqa_evidence": ["yes", "no", "maybe"],

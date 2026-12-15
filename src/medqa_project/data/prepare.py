@@ -26,7 +26,6 @@ from .prompts import (
 )
 from .pubmedqa import normalize_pubmedqa_row
 
-
 MEDQA_TASK_NAME = "medqa_mcq"
 PUBMEDQA_TASK_NAME = "pubmedqa_evidence"
 PUBMEDQA_LABELS = ("yes", "no", "maybe")
@@ -457,12 +456,20 @@ def _write_quality_report(
     for name, passed in leakage_checks.items():
         lines.append(f"- {name}: {'PASS' if passed else 'FAIL'}")
 
-    lines.extend([
-        "",
-        "Invalid or unexpected source schemas stop preparation rather than being silently repaired.",
-        "PubMedQA prompts contain the question and abstract/context only; labels and long answers are targets or metadata, not prompt content.",
-        "",
-    ])
+    lines.extend(
+        [
+            "",
+            (
+                "Invalid or unexpected source schemas stop preparation rather "
+                "than being silently repaired."
+            ),
+            (
+                "PubMedQA prompts contain the question and abstract/context only; "
+                "labels and long answers are targets or metadata, not prompt content."
+            ),
+            "",
+        ]
+    )
     path.parent.mkdir(parents=True, exist_ok=True)
     temp_path = path.with_suffix(path.suffix + ".tmp")
     temp_path.write_text("\n".join(lines), encoding="utf-8")

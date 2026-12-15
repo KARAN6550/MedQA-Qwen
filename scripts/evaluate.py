@@ -23,7 +23,6 @@ from medqa_project.tracking.mlflow_utils import (
 )
 from medqa_project.training.checkpointing import load_adapter_checkpoint
 
-
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 TASKS = {
     "medqa": "medqa_mcq",
@@ -59,7 +58,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--run-name", type=str, default=None)
     parser.add_argument("--output-dir", type=Path, default=Path("outputs/evaluations"))
     parser.add_argument("--tracking-uri", type=str, default="mlruns")
-    parser.add_argument("--reasoning-effort", choices=["low", "medium", "high", "xhigh"], default="low")
+    parser.add_argument(
+        "--reasoning-effort",
+        choices=["low", "medium", "high", "xhigh"],
+        default="low",
+    )
     parser.add_argument("--dry-run", action="store_true")
     return parser.parse_args()
 

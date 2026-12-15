@@ -12,18 +12,17 @@ import yaml
 from medqa_project.data.prepare import prepare_datasets
 from medqa_project.tracking.mlflow_utils import (
     configure_tracking,
-    start_mlflow_run,
-    log_params,
     log_config_artifact,
-    log_git_metadata,
     log_directory,
     log_file,
+    log_git_metadata,
+    log_params,
     log_run_metadata,
+    start_mlflow_run,
 )
 from medqa_project.tracking.system_info import (
     collect_and_log_system_info,
 )
-
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
