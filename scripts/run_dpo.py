@@ -196,7 +196,7 @@ def main() -> None:
             "model_id": loaded.model_id,
             "model_revision": loaded.model_revision,
             "quantization": loaded.quantization,
-            "reference_policy": "initial selected SFT adapter (PEFT reference mode)",
+            "reference_policy": "frozen_copy_of_selected_sft_adapter",
             "preference_origin": "synthetic_from_expert_gold_label",
             "validation": {
                 key: value["metrics"]
