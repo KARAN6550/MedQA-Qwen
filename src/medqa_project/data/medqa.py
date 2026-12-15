@@ -128,12 +128,14 @@ def normalize_medqa_row(
     options_value = _get_field(row, ("options", "choices"))
     options = _normalize_options(options_value)
 
+    # In awinml/medqa, "answer" is the correct option text, while
+    # "answer_idx" is the A/B/C/D label. Do not parse answer text as a label:
+    # a legitimate answer string can itself be "A", "B", "C", or "D".
     answer_fields = (
         "answer_idx",
         "answer_label",
         "answer_key",
         "correct_answer",
-        "answer",
     )
 
     resolved_labels = []

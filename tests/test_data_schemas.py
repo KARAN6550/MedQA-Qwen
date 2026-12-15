@@ -59,6 +59,25 @@ def test_medqa_record_normalization():
     assert json.loads(target) == {"answer": "C"}
 
 
+def test_medqa_answer_text_is_not_treated_as_label():
+    raw_record = {
+        "question": "Which option is correct?",
+        "options": {
+            "A": "Option one",
+            "B": "Option two",
+            "C": "D",
+            "D": "Option four",
+        },
+        "answer": "D",
+        "answer_idx": "C",
+    }
+
+    record = normalize_medqa_row(raw_record, split="train")
+
+    assert record["answer_label"] == "C"
+    assert record["answer_text"] == "D"
+
+
 def test_pubmedqa_record_normalization():
     raw_record = {
         "pubid": "12345678",
